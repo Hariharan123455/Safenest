@@ -1,0 +1,1293 @@
+{
+  "users": [
+    {
+      "id": "u_admin",
+      "name": "Platform Admin",
+      "email": "admin@test.com",
+      "phone": "+1900000001",
+      "password": "1234",
+      "role": "admin",
+      "walletBalance": 28000,
+      "emergencyContacts": [
+        "+191191191"
+      ]
+    },
+    {
+      "id": "u_customer",
+      "name": "Rahul Verma",
+      "email": "customer@test.com",
+      "phone": "+1234567890",
+      "password": "1234",
+      "role": "customer",
+      "walletBalance": 13090,
+      "emergencyContacts": [
+        "+191191191",
+        "+18888888"
+      ]
+    },
+    {
+      "id": "u_priya",
+      "name": "Priya Sharma (Cook)",
+      "email": "priya.worker@test.com",
+      "phone": "+1987654321",
+      "password": "1234",
+      "role": "worker",
+      "workerId": "w1",
+      "walletBalance": 5950,
+      "emergencyContacts": [
+        "+191191191"
+      ]
+    },
+    {
+      "id": "u_worker",
+      "name": "Priya Sharma (Worker)",
+      "email": "worker@test.com",
+      "phone": "+1987654321",
+      "password": "1234",
+      "role": "worker",
+      "workerId": "w1",
+      "walletBalance": 3450,
+      "emergencyContacts": [
+        "+191191191"
+      ]
+    },
+    {
+      "id": "u_rajesh",
+      "name": "Rajesh Kumar (Cleaner)",
+      "email": "rajesh.worker@test.com",
+      "phone": "+1987654322",
+      "password": "1234",
+      "role": "worker",
+      "workerId": "w2",
+      "walletBalance": 2460,
+      "emergencyContacts": [
+        "+191191191"
+      ]
+    },
+    {
+      "id": "u_anita",
+      "name": "Anita Desai (Babysitter)",
+      "email": "anita.worker@test.com",
+      "phone": "+1987654323",
+      "password": "1234",
+      "role": "worker",
+      "workerId": "w3",
+      "walletBalance": 4500,
+      "emergencyContacts": [
+        "+191191191"
+      ]
+    },
+    {
+      "id": "u_vikram",
+      "name": "Vikram Singh (Driver)",
+      "email": "vikram.worker@test.com",
+      "phone": "+1987654324",
+      "password": "1234",
+      "role": "worker",
+      "workerId": "w4",
+      "walletBalance": 1800,
+      "emergencyContacts": [
+        "+191191191"
+      ]
+    },
+    {
+      "id": "u_ramesh",
+      "name": "Ramesh Patil (Plumber)",
+      "email": "ramesh.worker@test.com",
+      "phone": "+1987654325",
+      "password": "1234",
+      "role": "worker",
+      "workerId": "w5",
+      "walletBalance": 2900,
+      "emergencyContacts": [
+        "+191191191"
+      ]
+    },
+    {
+      "id": "u_amit",
+      "name": "Amit Verma (Electrician)",
+      "email": "amit.worker@test.com",
+      "phone": "+1987654326",
+      "password": "1234",
+      "role": "worker",
+      "workerId": "w6",
+      "walletBalance": 3200,
+      "emergencyContacts": [
+        "+191191191"
+      ]
+    },
+    {
+      "id": "u_suresh",
+      "name": "Suresh Gowda (Gardener)",
+      "email": "suresh.worker@test.com",
+      "phone": "+1987654327",
+      "password": "1234",
+      "role": "worker",
+      "workerId": "w7",
+      "walletBalance": 1500,
+      "emergencyContacts": [
+        "+191191191"
+      ]
+    },
+    {
+      "id": "u_meera",
+      "name": "Meera Nair (Caretaker)",
+      "email": "meera.worker@test.com",
+      "phone": "+1987654328",
+      "password": "1234",
+      "role": "worker",
+      "workerId": "w8",
+      "walletBalance": 4100,
+      "emergencyContacts": [
+        "+191191191"
+      ]
+    },
+    {
+      "id": "u_ravi",
+      "name": "Ravi Shankar (Electrician)",
+      "email": "ravi.worker@test.com",
+      "phone": "+1999111222",
+      "password": "1234",
+      "role": "worker",
+      "workerId": "w_1787073384760",
+      "walletBalance": 3000,
+      "emergencyContacts": [
+        "+191191191"
+      ]
+    }
+  ],
+  "workers": [
+    {
+      "id": "w_1787073384760",
+      "email": "raviworker@test.com",
+      "name": "Ravi Shankar",
+      "category": "Electrician",
+      "rating": 5,
+      "price": 300,
+      "availability": "Available",
+      "location": "East City Hub",
+      "phone": "+1999111222",
+      "status": "Verified",
+      "safetyScore": 95,
+      "trustScore": 92,
+      "experience": "2 years",
+      "languages": [
+        "English",
+        "Hindi"
+      ],
+      "kycStatus": "Approved",
+      "kycDocs": {
+        "aadhaar": "XXXX-XXXX-4321",
+        "pan": "ABCDE4321Z",
+        "photo": "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150"
+      },
+      "verifiedBadge": true
+    },
+    {
+      "id": "w1",
+      "name": "Priya Sharma",
+      "category": "Cook",
+      "rating": 4.9,
+      "price": 250,
+      "availability": "Available",
+      "location": "Downtown",
+      "phone": "+1987654321",
+      "status": "Verified",
+      "safetyScore": 98,
+      "trustScore": 99,
+      "experience": "5 years",
+      "languages": [
+        "English",
+        "Hindi"
+      ],
+      "kycStatus": "Approved",
+      "kycDocs": {
+        "aadhaar": "XXXX-XXXX-1234",
+        "pan": "ABCDE1234F",
+        "photo": "https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?w=150"
+      },
+      "verifiedBadge": true
+    },
+    {
+      "id": "w2",
+      "name": "Rajesh Kumar",
+      "category": "Cleaner",
+      "rating": 4.7,
+      "price": 180,
+      "availability": "Available",
+      "location": "Midtown",
+      "phone": "+1987654322",
+      "status": "Verified",
+      "safetyScore": 95,
+      "trustScore": 94,
+      "experience": "3 years",
+      "languages": [
+        "Hindi"
+      ],
+      "kycStatus": "Approved",
+      "kycDocs": {
+        "aadhaar": "XXXX-XXXX-5678",
+        "pan": "XYZWP5678Q",
+        "photo": "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150"
+      },
+      "verifiedBadge": true
+    },
+    {
+      "id": "w3",
+      "name": "Anita Desai",
+      "category": "Babysitter",
+      "rating": 4.8,
+      "price": 300,
+      "availability": "Available",
+      "location": "West End",
+      "phone": "+1987654323",
+      "status": "Verified",
+      "safetyScore": 99,
+      "trustScore": 98,
+      "experience": "7 years",
+      "languages": [
+        "English",
+        "Marathi"
+      ],
+      "kycStatus": "Approved",
+      "kycDocs": {
+        "aadhaar": "XXXX-XXXX-9911",
+        "pan": "JKLMN9911A",
+        "photo": "https://images.unsplash.com/photo-1544005313-94ddf0286df2?w=150"
+      },
+      "verifiedBadge": true
+    },
+    {
+      "id": "w4",
+      "name": "Vikram Singh",
+      "category": "Driver",
+      "rating": 4.6,
+      "price": 220,
+      "availability": "Available",
+      "location": "Downtown",
+      "phone": "+1987654324",
+      "status": "Verified",
+      "safetyScore": 92,
+      "trustScore": 91,
+      "experience": "10 years",
+      "languages": [
+        "English",
+        "Punjabi"
+      ],
+      "kycStatus": "Approved",
+      "kycDocs": {
+        "aadhaar": "XXXX-XXXX-4422",
+        "pan": "PQRST4422Z",
+        "photo": "https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=150"
+      },
+      "verifiedBadge": true
+    },
+    {
+      "id": "w5",
+      "name": "Ramesh Patil",
+      "category": "Plumber",
+      "rating": 4.8,
+      "price": 200,
+      "availability": "Busy",
+      "location": "Northside",
+      "phone": "+1987654325",
+      "status": "Verified",
+      "safetyScore": 96,
+      "trustScore": 95,
+      "experience": "4 years",
+      "languages": [
+        "Marathi",
+        "Hindi"
+      ],
+      "kycStatus": "Approved",
+      "kycDocs": {
+        "aadhaar": "XXXX-XXXX-3344",
+        "pan": "VWXYZ3344M",
+        "photo": "https://images.unsplash.com/photo-1621574539437-4b7cb63120b8?w=150"
+      },
+      "verifiedBadge": true
+    },
+    {
+      "id": "w6",
+      "name": "Amit Verma",
+      "category": "Electrician",
+      "rating": 4.9,
+      "price": 220,
+      "availability": "Available",
+      "location": "East Side",
+      "phone": "+1987654326",
+      "status": "Verified",
+      "safetyScore": 97,
+      "trustScore": 97,
+      "experience": "6 years",
+      "languages": [
+        "English",
+        "Hindi"
+      ],
+      "kycStatus": "Approved",
+      "kycDocs": {
+        "aadhaar": "XXXX-XXXX-7788",
+        "pan": "DEFGH7788R",
+        "photo": "https://images.unsplash.com/photo-1539571696357-5a69c17a67c6?w=150"
+      },
+      "verifiedBadge": true
+    },
+    {
+      "id": "w7",
+      "name": "Suresh Gowda",
+      "category": "Gardener",
+      "rating": 4.5,
+      "price": 150,
+      "availability": "Available",
+      "location": "Southside",
+      "phone": "+1987654327",
+      "status": "Verified",
+      "safetyScore": 90,
+      "trustScore": 95,
+      "experience": "2 years",
+      "languages": [
+        "Kannada",
+        "Hindi"
+      ],
+      "kycStatus": "Approved",
+      "kycDocs": {
+        "aadhaar": "XXXX-XXXX-9900",
+        "pan": "JKLPQ9900B",
+        "photo": "https://images.unsplash.com/photo-1560250097-0b93528c311a?w=150"
+      },
+      "verifiedBadge": true
+    },
+    {
+      "id": "w8",
+      "name": "Meera Nair",
+      "category": "Caretaker",
+      "rating": 4.9,
+      "price": 280,
+      "availability": "Available",
+      "location": "Midtown",
+      "phone": "+1987654328",
+      "status": "Verified",
+      "safetyScore": 98,
+      "trustScore": 99,
+      "experience": "8 years",
+      "languages": [
+        "Malayalam",
+        "English",
+        "Tamil"
+      ],
+      "kycStatus": "Approved",
+      "kycDocs": {
+        "aadhaar": "XXXX-XXXX-8822",
+        "pan": "MNOPS8822C",
+        "photo": "https://images.unsplash.com/photo-1567532939604-b6b5b0db2604?w=150"
+      },
+      "verifiedBadge": true
+    },
+    {
+      "id": "w_1787073345046",
+      "name": "Sanjay Patel",
+      "category": "Driver",
+      "rating": 5,
+      "price": 350,
+      "availability": "Available",
+      "location": "Uptown Tech Park",
+      "phone": "+1999888777",
+      "status": "Unverified",
+      "safetyScore": 90,
+      "trustScore": 50,
+      "experience": "1 year",
+      "languages": [
+        "English"
+      ],
+      "kycStatus": "Rejected",
+      "kycDocs": {
+        "aadhaar": "XXXX-XXXX-7711",
+        "pan": "ABCDE7711Z",
+        "photo": "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150"
+      },
+      "verifiedBadge": false
+    }
+  ],
+  "bookings": [
+    {
+      "id": "b_1796970682827",
+      "userId": "u_customer",
+      "customerName": "Rahul Verma",
+      "workerId": "w1",
+      "workerName": "Priya Sharma",
+      "category": "Cook",
+      "serviceLocation": "74 Green Valley Avenue, Downtown",
+      "date": "2026-12-11",
+      "time": "12:00 PM",
+      "hours": 2,
+      "totalPrice": 500,
+      "status": "Pending",
+      "paymentStatus": "Escrow Held (Paid)",
+      "startOtp": "6237",
+      "endOtp": "5229",
+      "startOtpVerified": false,
+      "endOtpVerified": false,
+      "sosTriggered": false,
+      "workerLocation": {
+        "latitude": 12.9776,
+        "longitude": 77.6016
+      },
+      "chatMessages": [
+        {
+          "sender": "system",
+          "text": "Booking confirmed with Priya Sharma. Worker will review and accept shortly.",
+          "timestamp": "2026-12-11T06:31:22.827Z"
+        }
+      ],
+      "startVerificationImage": null,
+      "locationHistory": [
+        {
+          "latitude": 12.9776,
+          "longitude": 77.6016,
+          "timestamp": "2026-12-11T06:31:22.827Z"
+        }
+      ]
+    },
+    {
+      "id": "b_1787303098206",
+      "userId": "u_customer",
+      "customerName": "Rahul Verma",
+      "workerId": "w5",
+      "workerName": "Ramesh Patil",
+      "category": "Plumber",
+      "serviceLocation": "bargur ",
+      "date": "2026-08-21",
+      "time": "12:00 PM",
+      "hours": 2,
+      "totalPrice": 400,
+      "status": "Pending",
+      "paymentStatus": "Escrow Held (Paid)",
+      "startOtp": "3819",
+      "endOtp": "8462",
+      "startOtpVerified": false,
+      "endOtpVerified": false,
+      "sosTriggered": false,
+      "workerLocation": {
+        "latitude": 12.9776,
+        "longitude": 77.6016
+      },
+      "chatMessages": [
+        {
+          "sender": "system",
+          "text": "Booking confirmed with Ramesh Patil. Worker will review and accept shortly.",
+          "timestamp": "2026-08-21T09:04:58.206Z"
+        }
+      ],
+      "startVerificationImage": null,
+      "locationHistory": [
+        {
+          "latitude": 12.9776,
+          "longitude": 77.6016,
+          "timestamp": "2026-08-21T09:04:58.206Z"
+        }
+      ]
+    },
+    {
+      "id": "b_1787074472886",
+      "userId": "u_customer",
+      "customerName": "Rahul Verma",
+      "workerId": "w1",
+      "workerName": "Priya Sharma",
+      "category": "Cook",
+      "serviceLocation": "74 Green Valley Avenue, Downtown",
+      "date": "2026-08-18",
+      "time": "12:00 PM",
+      "hours": 7,
+      "totalPrice": 1750,
+      "status": "Completed",
+      "paymentStatus": "Escrow Held (Paid)",
+      "startOtp": "8245",
+      "endOtp": "6225",
+      "startOtpVerified": true,
+      "endOtpVerified": true,
+      "sosTriggered": false,
+      "workerLocation": {
+        "latitude": 12.9776,
+        "longitude": 77.6016
+      },
+      "chatMessages": [
+        {
+          "sender": "system",
+          "text": "Booking confirmed with Priya Sharma. Worker will review and accept shortly.",
+          "timestamp": "2026-08-18T17:34:32.886Z"
+        }
+      ],
+      "startVerificationImage": null,
+      "locationHistory": [
+        {
+          "latitude": 12.9776,
+          "longitude": 77.6016,
+          "timestamp": "2026-08-18T17:34:32.886Z"
+        }
+      ],
+      "startTime": "2026-08-18T17:34:58.542Z",
+      "endTime": "2026-08-18T17:35:04.402Z"
+    },
+    {
+      "id": "b_1787074352813",
+      "userId": "u_customer",
+      "customerName": "Rahul Verma",
+      "workerId": "w1",
+      "workerName": "Priya Sharma",
+      "category": "Cook",
+      "serviceLocation": "74 Green Valley Avenue, Downtown",
+      "date": "2026-08-18",
+      "time": "12:00 PM",
+      "hours": 3,
+      "totalPrice": 750,
+      "status": "Completed",
+      "paymentStatus": "Escrow Held (Paid)",
+      "startOtp": "2276",
+      "endOtp": "8119",
+      "startOtpVerified": true,
+      "endOtpVerified": true,
+      "sosTriggered": false,
+      "workerLocation": {
+        "latitude": 12.9785,
+        "longitude": 77.6025,
+        "timestamp": "2026-08-18T17:32:32.820Z"
+      },
+      "chatMessages": [
+        {
+          "sender": "system",
+          "text": "Booking confirmed with Priya Sharma. Worker will review and accept shortly.",
+          "timestamp": "2026-08-18T17:32:32.813Z"
+        }
+      ],
+      "startVerificationImage": null,
+      "locationHistory": [
+        {
+          "latitude": 12.9776,
+          "longitude": 77.6016,
+          "timestamp": "2026-08-18T17:32:32.813Z"
+        },
+        {
+          "latitude": 12.9785,
+          "longitude": 77.6025,
+          "timestamp": "2026-08-18T17:32:32.820Z"
+        }
+      ],
+      "startTime": "2026-08-18T17:32:32.823Z",
+      "endTime": "2026-08-18T17:32:32.826Z"
+    },
+    {
+      "id": "b_1787073990305",
+      "userId": "u_customer",
+      "customerName": "Rahul Verma",
+      "workerId": "w1",
+      "workerName": "Priya Sharma",
+      "category": "Cook",
+      "serviceLocation": "74 Green Valley Avenue, Downtown",
+      "date": "2026-08-18",
+      "time": "12:00 PM",
+      "hours": 9,
+      "totalPrice": 2250,
+      "status": "Active",
+      "paymentStatus": "Paid",
+      "sosTriggered": true,
+      "chatMessages": [
+        {
+          "sender": "system",
+          "text": "Booking confirmed with Priya Sharma. Worker will review and accept shortly.",
+          "timestamp": "2026-08-18T17:26:30.305Z"
+        }
+      ],
+      "startVerificationImage": null,
+      "locationHistory": [
+        {
+          "latitude": 37.7749,
+          "longitude": -122.4194,
+          "timestamp": "2026-08-18T17:26:30.305Z"
+        }
+      ]
+    },
+    {
+      "id": "b_1787073908054",
+      "userId": "u_customer",
+      "customerName": "Rahul Verma",
+      "workerId": "w_1787073384760",
+      "workerName": "Ravi Shankar",
+      "category": "Electrician",
+      "serviceLocation": "74 Green Valley Avenue, Downtown",
+      "date": "2026-08-18",
+      "time": "12:00 PM",
+      "hours": 8,
+      "totalPrice": 2400,
+      "status": "Pending",
+      "paymentStatus": "Paid",
+      "sosTriggered": false,
+      "chatMessages": [
+        {
+          "sender": "system",
+          "text": "Booking confirmed with Ravi Shankar. Worker will review and accept shortly.",
+          "timestamp": "2026-08-18T17:25:08.054Z"
+        }
+      ],
+      "startVerificationImage": null,
+      "locationHistory": [
+        {
+          "latitude": 37.7749,
+          "longitude": -122.4194,
+          "timestamp": "2026-08-18T17:25:08.054Z"
+        }
+      ]
+    },
+    {
+      "id": "b_1787073847065",
+      "userId": "u_customer",
+      "customerName": "Rahul Verma",
+      "workerId": "w2",
+      "workerName": "Rajesh Kumar",
+      "category": "Cleaner",
+      "serviceLocation": "Apt 502, Lake View Residency",
+      "date": "2026-08-18",
+      "time": "12:00 PM",
+      "hours": 2,
+      "totalPrice": 360,
+      "status": "Completed",
+      "paymentStatus": "Paid",
+      "sosTriggered": false,
+      "chatMessages": [
+        {
+          "sender": "system",
+          "text": "Booking confirmed with Rajesh Kumar. Worker will review and accept shortly.",
+          "timestamp": "2026-08-18T17:24:07.065Z"
+        }
+      ],
+      "startVerificationImage": null,
+      "locationHistory": [
+        {
+          "latitude": 37.7749,
+          "longitude": -122.4194,
+          "timestamp": "2026-08-18T17:24:07.065Z"
+        }
+      ]
+    },
+    {
+      "id": "b_1787073473355",
+      "userId": "u_customer",
+      "customerName": "Rahul Verma",
+      "workerId": "w1",
+      "workerName": "Priya Sharma",
+      "category": "Cook",
+      "serviceLocation": "Romaa",
+      "date": "2026-08-18",
+      "time": "12:00 PM",
+      "hours": 2,
+      "totalPrice": 500,
+      "status": "Active",
+      "paymentStatus": "Paid",
+      "sosTriggered": false,
+      "chatMessages": [
+        {
+          "sender": "system",
+          "text": "Booking confirmed with Priya Sharma. Worker will review and accept shortly.",
+          "timestamp": "2026-08-18T17:17:53.356Z"
+        }
+      ],
+      "startVerificationImage": null,
+      "locationHistory": [
+        {
+          "latitude": 37.7749,
+          "longitude": -122.4194,
+          "timestamp": "2026-08-18T17:17:53.356Z"
+        }
+      ]
+    },
+    {
+      "id": "b_1787073441919",
+      "userId": "u_customer",
+      "customerName": "Rahul Verma",
+      "workerId": "w4",
+      "workerName": "Vikram Singh",
+      "category": "Driver",
+      "serviceLocation": "Romaa",
+      "date": "2026-08-18",
+      "time": "12:00 PM",
+      "hours": 1,
+      "totalPrice": 220,
+      "status": "Pending",
+      "paymentStatus": "Paid",
+      "sosTriggered": false,
+      "chatMessages": [
+        {
+          "sender": "system",
+          "text": "Booking confirmed with Vikram Singh. Worker will review and accept shortly.",
+          "timestamp": "2026-08-18T17:17:21.919Z"
+        }
+      ],
+      "startVerificationImage": null,
+      "locationHistory": [
+        {
+          "latitude": 37.7749,
+          "longitude": -122.4194,
+          "timestamp": "2026-08-18T17:17:21.919Z"
+        }
+      ]
+    },
+    {
+      "id": "b_1787073384768",
+      "userId": "u_customer",
+      "customerName": "Rahul Verma",
+      "workerId": "w_1787073384760",
+      "workerName": "Ravi Shankar",
+      "category": "Electrician",
+      "serviceLocation": "74 Green Valley Avenue",
+      "date": "2026-08-18",
+      "time": "12:00 PM",
+      "hours": 2,
+      "totalPrice": 600,
+      "status": "Completed",
+      "paymentStatus": "Paid",
+      "sosTriggered": false,
+      "chatMessages": [
+        {
+          "sender": "system",
+          "text": "Booking confirmed with Ravi Shankar. Worker will review and accept shortly.",
+          "timestamp": "2026-08-18T17:16:24.768Z"
+        }
+      ],
+      "startVerificationImage": null,
+      "locationHistory": [
+        {
+          "latitude": 37.7749,
+          "longitude": -122.4194,
+          "timestamp": "2026-08-18T17:16:24.768Z"
+        }
+      ]
+    },
+    {
+      "id": "b_1787073345050",
+      "userId": "u_customer",
+      "workerId": "w_1787073345046",
+      "workerName": "Sanjay Patel",
+      "category": "Driver",
+      "date": "2026-08-18",
+      "time": "12:00 PM",
+      "hours": 3,
+      "totalPrice": 1050,
+      "status": "Completed",
+      "paymentStatus": "Paid",
+      "sosTriggered": false,
+      "chatMessages": [],
+      "startVerificationImage": null,
+      "locationHistory": [
+        {
+          "latitude": 37.7749,
+          "longitude": -122.4194,
+          "timestamp": "2026-08-18T17:15:45.050Z"
+        }
+      ]
+    },
+    {
+      "id": "b_1785389098224",
+      "userId": "u1",
+      "workerId": "w1",
+      "workerName": "Priya Sharma",
+      "category": "Cook",
+      "date": "2026-07-30",
+      "time": "12:00 PM",
+      "hours": 2,
+      "totalPrice": 500,
+      "status": "Active",
+      "paymentStatus": "Paid",
+      "sosTriggered": false,
+      "chatMessages": [],
+      "startVerificationImage": null,
+      "locationHistory": [
+        {
+          "latitude": 37.7749,
+          "longitude": -122.4194,
+          "timestamp": "2026-07-30T05:24:58.224Z"
+        }
+      ]
+    },
+    {
+      "id": "b_1785388812676",
+      "userId": "u1",
+      "workerId": "w8",
+      "workerName": "Meera Nair",
+      "category": "Caretaker",
+      "date": "2026-07-30",
+      "time": "12:00 PM",
+      "hours": 2,
+      "totalPrice": 560,
+      "status": "Active",
+      "paymentStatus": "Paid",
+      "sosTriggered": false,
+      "chatMessages": [],
+      "startVerificationImage": null,
+      "locationHistory": [
+        {
+          "latitude": 37.7749,
+          "longitude": -122.4194,
+          "timestamp": "2026-07-30T05:20:12.676Z"
+        }
+      ]
+    },
+    {
+      "id": "b_1780489674943",
+      "userId": "u1",
+      "workerId": "w1",
+      "workerName": "Priya Sharma",
+      "category": "Cook",
+      "date": "2026-06-03",
+      "time": "12:00 PM",
+      "hours": 2,
+      "totalPrice": 500,
+      "status": "Accepted",
+      "paymentStatus": "Paid",
+      "sosTriggered": false,
+      "chatMessages": [],
+      "startVerificationImage": null,
+      "locationHistory": [
+        {
+          "latitude": 37.7749,
+          "longitude": -122.4194,
+          "timestamp": "2026-06-03T12:27:54.943Z"
+        }
+      ]
+    },
+    {
+      "id": "b_1780470789819",
+      "userId": "u1",
+      "workerId": "w2",
+      "workerName": "Rajesh Kumar",
+      "category": "Cleaner",
+      "date": "2026-06-03",
+      "time": "12:00 PM",
+      "hours": 1,
+      "totalPrice": 180,
+      "status": "Completed",
+      "paymentStatus": "Paid",
+      "sosTriggered": false,
+      "chatMessages": [],
+      "startVerificationImage": null,
+      "locationHistory": [
+        {
+          "latitude": 37.7749,
+          "longitude": -122.4194,
+          "timestamp": "2026-06-03T07:13:09.819Z"
+        }
+      ],
+      "review": {
+        "rating": 5,
+        "comment": ""
+      }
+    },
+    {
+      "id": "b1",
+      "userId": "u1",
+      "workerId": "w1",
+      "workerName": "Priya Sharma",
+      "category": "Cook",
+      "date": "2026-06-03",
+      "time": "12:00 PM",
+      "hours": 2,
+      "totalPrice": 500,
+      "status": "Completed",
+      "paymentStatus": "Paid",
+      "sosTriggered": false,
+      "chatMessages": [
+        {
+          "sender": "worker",
+          "text": "Hello, I am on my way!",
+          "timestamp": "2026-06-03T11:45:00Z"
+        },
+        {
+          "sender": "customer",
+          "text": "Great, see you soon!",
+          "timestamp": "2026-06-03T11:46:00Z"
+        }
+      ],
+      "review": {
+        "rating": 5,
+        "comment": "Amazing food, very polite and professional."
+      },
+      "startVerificationImage": "https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?w=150",
+      "locationHistory": [
+        {
+          "latitude": 37.78825,
+          "longitude": -122.4324,
+          "timestamp": "2026-06-03T11:50:00Z"
+        }
+      ]
+    }
+  ],
+  "transactions": [
+    {
+      "id": "t_1796974717260",
+      "userId": "u_customer",
+      "amount": 1000,
+      "type": "Deposit",
+      "description": "Quick Top-up ₹1000",
+      "date": "2026-12-11T07:38:37.260Z"
+    },
+    {
+      "id": "t_1796974716626",
+      "userId": "u_customer",
+      "amount": 1000,
+      "type": "Deposit",
+      "description": "Quick Top-up ₹1000",
+      "date": "2026-12-11T07:38:36.626Z"
+    },
+    {
+      "id": "t_1796970682827",
+      "userId": "u_customer",
+      "amount": -500,
+      "type": "Booking Payment",
+      "description": "Booking w/ Priya Sharma (Cook)",
+      "date": "2026-12-11T06:31:22.827Z"
+    },
+    {
+      "id": "t_1787303098206",
+      "userId": "u_customer",
+      "amount": -400,
+      "type": "Booking Payment",
+      "description": "Booking w/ Ramesh Patil (Plumber)",
+      "date": "2026-08-21T09:04:58.206Z"
+    },
+    {
+      "id": "t_1787301536043",
+      "userId": "u_admin",
+      "amount": 2000,
+      "type": "Deposit",
+      "description": "Quick Top-up ₹2000",
+      "date": "2026-08-21T08:38:56.043Z"
+    },
+    {
+      "id": "t_1787301535343",
+      "userId": "u_admin",
+      "amount": 2000,
+      "type": "Deposit",
+      "description": "Quick Top-up ₹2000",
+      "date": "2026-08-21T08:38:55.343Z"
+    },
+    {
+      "id": "t_1787301535092",
+      "userId": "u_admin",
+      "amount": 2000,
+      "type": "Deposit",
+      "description": "Quick Top-up ₹2000",
+      "date": "2026-08-21T08:38:55.092Z"
+    },
+    {
+      "id": "t_1787301534792",
+      "userId": "u_admin",
+      "amount": 2000,
+      "type": "Deposit",
+      "description": "Quick Top-up ₹2000",
+      "date": "2026-08-21T08:38:54.792Z"
+    },
+    {
+      "id": "t_1787301534627",
+      "userId": "u_admin",
+      "amount": 2000,
+      "type": "Deposit",
+      "description": "Quick Top-up ₹2000",
+      "date": "2026-08-21T08:38:54.627Z"
+    },
+    {
+      "id": "t_1787301534041",
+      "userId": "u_admin",
+      "amount": 2000,
+      "type": "Deposit",
+      "description": "Quick Top-up ₹2000",
+      "date": "2026-08-21T08:38:54.041Z"
+    },
+    {
+      "id": "t_1787301533876",
+      "userId": "u_admin",
+      "amount": 2000,
+      "type": "Deposit",
+      "description": "Quick Top-up ₹2000",
+      "date": "2026-08-21T08:38:53.876Z"
+    },
+    {
+      "id": "t_1787301533509",
+      "userId": "u_admin",
+      "amount": 2000,
+      "type": "Deposit",
+      "description": "Quick Top-up ₹2000",
+      "date": "2026-08-21T08:38:53.509Z"
+    },
+    {
+      "id": "t_1787301533228",
+      "userId": "u_admin",
+      "amount": 2000,
+      "type": "Deposit",
+      "description": "Quick Top-up ₹2000",
+      "date": "2026-08-21T08:38:53.228Z"
+    },
+    {
+      "id": "t_1787074504402",
+      "userId": "u_priya",
+      "amount": 1750,
+      "type": "Service Earnings",
+      "description": "Escrow Payout for Cook job (Rahul Verma)",
+      "date": "2026-08-18T17:35:04.402Z"
+    },
+    {
+      "id": "t_1787074472886",
+      "userId": "u_customer",
+      "amount": -1750,
+      "type": "Booking Payment",
+      "description": "Booking w/ Priya Sharma (Cook)",
+      "date": "2026-08-18T17:34:32.886Z"
+    },
+    {
+      "id": "t_1787074352826",
+      "userId": "u_priya",
+      "amount": 750,
+      "type": "Service Earnings",
+      "description": "Escrow Payout for Cook job (Rahul Verma)",
+      "date": "2026-08-18T17:32:32.826Z"
+    },
+    {
+      "id": "t_1787074352813",
+      "userId": "u_customer",
+      "amount": -750,
+      "type": "Booking Payment",
+      "description": "Booking w/ Priya Sharma (Cook)",
+      "date": "2026-08-18T17:32:32.813Z"
+    },
+    {
+      "id": "t_1787073990305",
+      "userId": "u_customer",
+      "amount": -2250,
+      "type": "Booking Payment",
+      "description": "Booking w/ Priya Sharma (Cook)",
+      "date": "2026-08-18T17:26:30.305Z"
+    },
+    {
+      "id": "t_1787073977095",
+      "userId": "u_customer",
+      "amount": 2000,
+      "type": "Deposit",
+      "description": "Quick Top-up ₹2000",
+      "date": "2026-08-18T17:26:17.095Z"
+    },
+    {
+      "id": "t_1787073976864",
+      "userId": "u_customer",
+      "amount": 2000,
+      "type": "Deposit",
+      "description": "Quick Top-up ₹2000",
+      "date": "2026-08-18T17:26:16.864Z"
+    },
+    {
+      "id": "t_1787073976725",
+      "userId": "u_customer",
+      "amount": 2000,
+      "type": "Deposit",
+      "description": "Quick Top-up ₹2000",
+      "date": "2026-08-18T17:26:16.725Z"
+    },
+    {
+      "id": "t_1787073975623",
+      "userId": "u_customer",
+      "amount": 2000,
+      "type": "Deposit",
+      "description": "Quick Top-up ₹2000",
+      "date": "2026-08-18T17:26:15.623Z"
+    },
+    {
+      "id": "t_1787073974706",
+      "userId": "u_customer",
+      "amount": 2000,
+      "type": "Deposit",
+      "description": "Quick Top-up ₹2000",
+      "date": "2026-08-18T17:26:14.706Z"
+    },
+    {
+      "id": "t_1787073974562",
+      "userId": "u_customer",
+      "amount": 2000,
+      "type": "Deposit",
+      "description": "Quick Top-up ₹2000",
+      "date": "2026-08-18T17:26:14.562Z"
+    },
+    {
+      "id": "t_1787073973435",
+      "userId": "u_customer",
+      "amount": 2000,
+      "type": "Deposit",
+      "description": "Quick Top-up ₹2000",
+      "date": "2026-08-18T17:26:13.435Z"
+    },
+    {
+      "id": "t_1787073971303",
+      "userId": "u_customer",
+      "amount": 2000,
+      "type": "Deposit",
+      "description": "Quick Top-up ₹2000",
+      "date": "2026-08-18T17:26:11.303Z"
+    },
+    {
+      "id": "t_1787073908054",
+      "userId": "u_customer",
+      "amount": -2400,
+      "type": "Booking Payment",
+      "description": "Booking w/ Ravi Shankar (Electrician)",
+      "date": "2026-08-18T17:25:08.054Z"
+    },
+    {
+      "id": "t_1787073847071",
+      "userId": "u_rajesh",
+      "amount": 360,
+      "type": "Service Earnings",
+      "description": "Payout for Cleaner job (Rahul Verma)",
+      "date": "2026-08-18T17:24:07.071Z"
+    },
+    {
+      "id": "t_1787073847065",
+      "userId": "u_customer",
+      "amount": -360,
+      "type": "Booking Payment",
+      "description": "Booking w/ Rajesh Kumar (Cleaner)",
+      "date": "2026-08-18T17:24:07.065Z"
+    },
+    {
+      "id": "t_1787073473356",
+      "userId": "u_customer",
+      "amount": -500,
+      "type": "Booking Payment",
+      "description": "Booking w/ Priya Sharma (Cook)",
+      "date": "2026-08-18T17:17:53.356Z"
+    },
+    {
+      "id": "t_1787073441919",
+      "userId": "u_customer",
+      "amount": -220,
+      "type": "Booking Payment",
+      "description": "Booking w/ Vikram Singh (Driver)",
+      "date": "2026-08-18T17:17:21.919Z"
+    },
+    {
+      "id": "t_1787073384768",
+      "userId": "u_customer",
+      "amount": -600,
+      "type": "Booking Payment",
+      "description": "Booking w/ Ravi Shankar (Electrician)",
+      "date": "2026-08-18T17:16:24.768Z"
+    },
+    {
+      "id": "t_1787073345050",
+      "userId": "u_customer",
+      "amount": -1050,
+      "type": "Booking Payment",
+      "description": "Booking w/ Sanjay Patel",
+      "date": "2026-08-18T17:15:45.050Z"
+    },
+    {
+      "id": "t_1785389098224",
+      "userId": "u1",
+      "amount": -500,
+      "type": "Booking Payment",
+      "description": "Booking w/ Priya Sharma",
+      "date": "2026-07-30T05:24:58.224Z"
+    },
+    {
+      "id": "t_1785388812676",
+      "userId": "u1",
+      "amount": -560,
+      "type": "Booking Payment",
+      "description": "Booking w/ Meera Nair",
+      "date": "2026-07-30T05:20:12.676Z"
+    },
+    {
+      "id": "t_1785388712345",
+      "userId": "u1",
+      "amount": 500,
+      "type": "Deposit",
+      "description": "Wallet Top-up (Razorpay)",
+      "date": "2026-07-30T05:18:32.345Z"
+    },
+    {
+      "id": "t_1780489674943",
+      "userId": "u1",
+      "amount": -500,
+      "type": "Booking Payment",
+      "description": "Booking w/ Priya Sharma",
+      "date": "2026-06-03T12:27:54.943Z"
+    },
+    {
+      "id": "t_1780470789819",
+      "userId": "u1",
+      "amount": -180,
+      "type": "Booking Payment",
+      "description": "Booking w/ Rajesh Kumar",
+      "date": "2026-06-03T07:13:09.819Z"
+    },
+    {
+      "id": "t1",
+      "userId": "u1",
+      "amount": -500,
+      "type": "Booking Payment",
+      "description": "Booking w/ Priya Sharma",
+      "date": "2026-06-03T11:40:00Z"
+    }
+  ],
+  "incidents": [],
+  "alerts": [
+    {
+      "id": "a_1787074211768",
+      "bookingId": "b_1787073990305",
+      "workerName": "Priya Sharma",
+      "customerName": "John Doe",
+      "date": "2026-08-18T17:30:11.769Z",
+      "status": "Active",
+      "details": "Emergency SOS Triggered from SafeNest App."
+    },
+    {
+      "id": "a_1787073523019",
+      "bookingId": "b_1787073473355",
+      "workerName": "Priya Sharma",
+      "customerName": "John Doe",
+      "date": "2026-08-18T17:18:43.019Z",
+      "status": "Resolved",
+      "details": "SOS button pressed from Home Dashboard."
+    },
+    {
+      "id": "a_1780489982531",
+      "bookingId": "b_1780489674943",
+      "workerName": "Priya Sharma",
+      "customerName": "John Doe",
+      "date": "2026-06-03T12:33:02.531Z",
+      "status": "Resolved",
+      "details": "SOS button pressed from Home Dashboard."
+    },
+    {
+      "id": "a_1780489970236",
+      "bookingId": "b_1780489674943",
+      "workerName": "Priya Sharma",
+      "customerName": "John Doe",
+      "date": "2026-06-03T12:32:50.236Z",
+      "status": "Resolved",
+      "details": "SOS button pressed from Home Dashboard."
+    },
+    {
+      "id": "a_1780488347715",
+      "bookingId": "b1",
+      "workerName": "Priya Sharma",
+      "customerName": "John Doe",
+      "date": "2026-06-03T12:05:47.716Z",
+      "status": "Resolved",
+      "details": "SOS button pressed from Home Dashboard."
+    },
+    {
+      "id": "a_1780488343595",
+      "bookingId": "b1",
+      "workerName": "Priya Sharma",
+      "customerName": "John Doe",
+      "date": "2026-06-03T12:05:43.595Z",
+      "status": "Resolved",
+      "details": "SOS button pressed from Home Dashboard."
+    }
+  ]
+}
