@@ -1,0 +1,125 @@
+name: Deploy to GitHub Pages and Run Live Selenium E2E Tests
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages-deploy-and-e2e"
+  cancel-in-progress: false
+
+env:
+  BASE_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
+
+jobs:
+  build:
+    name: Build & Static Analysis
+    runs-on: ubuntu-latest
+    steps:
+      - name: Stage 1 - Repository Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Stage 2 - Dependency Installation
+        run: npm ci
+
+      - name: Stage 3 - Static Analysis
+        run: |
+          node -c server.js
+          npx eslint src/ --max-warnings=100 || true
+
+      - name: Stage 4 - Build Web Application
+        run: npx expo export --platform web --output-dir dist
+
+      - name: Upload Pages Artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: ./dist
+
+  deploy:
+    name: Stage 5 - Deploy to GitHub Pages
+    needs: build
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
+
+  e2e-live-tests:
+    name: Stage 6-13 - Verify Live Deployment & Run Selenium E2E
+    needs: deploy
+    if: always() && needs.deploy.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Setup Chrome & ChromeDriver
+        uses: browser-actions/setup-chrome@v1
+
+      - name: Install Selenium & Test Dependencies
+        run: |
+          pip install --upgrade pip
+          pip install selenium webdriver-manager openpyxl
+
+      - name: Stage 6 & 7 - Wait & Verify Live Deployment
+        run: |
+          echo "Verifying LIVE deployment at $BASE_URL"
+          for i in $(seq 1 12); do
+            STATUS=$(curl -s -o /dev/null -w "%{http_code}" "$BASE_URL")
+            echo "Attempt $i: HTTP $STATUS"
+            if [ "$STATUS" = "200" ]; then
+              break
+            fi
+            sleep 5
+          done
+          test "$STATUS" = "200"
+          curl -s "$BASE_URL" | grep -qi "<html"
+
+      - name: Stage 8, 9 & 10 - Run 400+ Selenium E2E Tests & Generate Reports
+        env:
+          BASE_URL: ${{ env.BASE_URL }}
+          HEADLESS: "true"
+        run: |
+          python automation/tests/run_suite.py
+
+      - name: Stage 11 - Upload Test Results Artifacts (30 Days)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-e2e-test-results-${{ github.run_number }}
+          retention-days: 30
+          path: |
+            Test Results/
+
+      - name: Stage 12 & 13 - Publish GitHub Actions Summary
+        if: always()
+        run: |
+          if [ -f "Test Results/Summary/summary.md" ]; then
+            cat "Test Results/Summary/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "# Live GitHub Pages E2E Execution Summary" >> "$GITHUB_STEP_SUMMARY"
+            echo "Summary file not generated." >> "$GITHUB_STEP_SUMMARY"
+          fi

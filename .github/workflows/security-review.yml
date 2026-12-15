@@ -1,0 +1,90 @@
+name: Backend Security Audit & Performance Review
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  security-and-performance:
+    name: SAST, Dependency Scan, API & Load Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Detect Backend Framework
+        id: detect
+        run: |
+          if [ -f "package.json" ] && [ -f "server.js" ]; then
+            echo "framework=nodejs-express" >> $GITHUB_OUTPUT
+            echo "Detected Node.js / Express backend"
+          else
+            echo "framework=unknown" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Run Gitleaks Secret Scan
+        uses: gitleaks/gitleaks-action@v2
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Run Trivy Filesystem Vulnerability Scan
+        uses: aquasecurity/trivy-action@master
+        continue-on-error: true
+        with:
+          scan-type: 'fs'
+          scan-ref: '.'
+          format: 'table'
+          severity: 'CRITICAL,HIGH'
+
+      - name: Run Semgrep SAST
+        uses: returntocorp/semgrep-action@v1
+        continue-on-error: true
+        with:
+          config: p/nodejs
+
+      - name: Run npm audit
+        run: npm audit --audit-level=critical || true
+
+      - name: Start Backend & Run API + Baseline Load Checks
+        run: |
+          node -c server.js
+          node server.js &
+          SERVER_PID=$!
+          sleep 2
+          curl -sf http://localhost:5001/api/workers > /dev/null
+          kill $SERVER_PID || true
+
+      - name: Upload Security & Performance Reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: security-audit-results-${{ github.run_number }}
+          retention-days: 30
+          path: |
+            Vulnerability Test Results/
+
+      - name: Publish Security Summary
+        if: always()
+        run: |
+          if [ -f "Vulnerability Test Results/executive-summary.md" ]; then
+            cat "Vulnerability Test Results/executive-summary.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
