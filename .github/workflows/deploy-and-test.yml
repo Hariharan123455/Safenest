@@ -94,9 +94,9 @@ jobs:
         uses: actions/deploy-pages@v5
 
   e2e-live-tests:
-    name: Stage 6-13 - Verify Live Deployment, Run Suites & Generate Reports
+    name: Stage 6-13 - Run All Suites, Selenium E2E & Generate Reports
     needs: [build, deploy]
-    if: needs.deploy.result == 'success'
+    if: always() && needs.build.result == 'success' && !cancelled()
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -132,6 +132,7 @@ jobs:
           python -m pip install -r automation/requirements.txt
 
       - name: Stage 6 & 7 - Wait & Verify Live Deployment
+        if: needs.deploy.result == 'success'
         env:
           TARGET_URL: ${{ needs.deploy.outputs.page_url || env.BASE_URL }}
         run: |
@@ -189,7 +190,8 @@ jobs:
         run: |
           python mobile-automation/appium/tests/run_appium_suite.py
 
-      - name: Stage 10 - Run Live Selenium E2E Suite
+      - name: Stage 10 - Run Selenium E2E Suite (Live Pages)
+        if: needs.deploy.result == 'success'
         env:
           BASE_URL: ${{ needs.deploy.outputs.page_url || env.BASE_URL }}
           HEADLESS: "true"
@@ -197,6 +199,16 @@ jobs:
           CHROMEDRIVER_PATH: ${{ steps.chrome.outputs.chromedriver-path }}
         run: |
           python -m automation.tests.run_suite
+
+      - name: Stage 10 (Fallback) - Run Selenium E2E Suite Against Built dist/
+        if: needs.deploy.result != 'success'
+        env:
+          HEADLESS: "true"
+          CHROME_BIN: ${{ steps.chrome.outputs.chrome-path }}
+          CHROMEDRIVER_PATH: ${{ steps.chrome.outputs.chromedriver-path }}
+        run: |
+          echo "Note: GitHub Pages deployment did not run or failed (needs.deploy.result=${{ needs.deploy.result }}). Running Selenium against built dist/ bundle."
+          python automation/tests/serve_dist_e2e.py
 
       - name: Stage 11 - Generate Excel (12 Sheets) & HTML Reports
         if: always()
@@ -222,7 +234,7 @@ jobs:
           fi
 
       - name: Upload Updated Pages Artifact With Reports
-        if: always()
+        if: always() && needs.deploy.result == 'success'
         uses: actions/upload-pages-artifact@v5
         with:
           name: github-pages-reports
