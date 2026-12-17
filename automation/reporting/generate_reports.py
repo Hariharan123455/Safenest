@@ -121,9 +121,42 @@ def collect_all_datasets():
     sec_checks = security.get("checks", [])
     deploy_checks = deploy.get("checks", [])
 
+    missing_suites = []
+
+    def check_present(path: Path, suite_id: str, suite_label: str, has_data: bool):
+        if not path.exists():
+            missing_suites.append((suite_id, suite_label, f"Missing result artifact: {path.name} (upstream job failed or did not produce output)"))
+        elif not has_data:
+            missing_suites.append((suite_id, suite_label, f"Empty result payload in {path.name}"))
+
+    check_present(JSON_DIR / "backend-test-results.json", "MISS_BACKEND", "Unit / API / Functional / Validation Backend Suite", bool(backend_rows))
+    check_present(JSON_DIR / "execution-results.json", "MISS_SELENIUM", "Web Selenium E2E Suite", bool(selenium_rows))
+    check_present(JSON_DIR / "appium-results.json", "MISS_APPIUM", "Android Appium Suite", bool(appium_rows))
+    perf_path = (
+        JSON_DIR / "api-and-performance-results.json"
+        if (JSON_DIR / "api-and-performance-results.json").exists()
+        else REPO_ROOT / "ci-reports" / "api-and-performance-results.json"
+    )
+    check_present(perf_path, "MISS_PERF", "API Smoke & 100-VU Performance Benchmark", bool(perf.get("performance")))
+    check_present(JSON_DIR / "security-results.json", "MISS_SECURITY", "Security & Dependency Audit Checks", bool(sec_checks))
+    check_present(JSON_DIR / "deployment-readiness.json", "MISS_DEPLOY", "Deployment & Build Readiness Checks", bool(deploy_checks))
+
     # Normalize every executed/defined item into unified master format
     # Columns: [ID, Suite, Category, Module, Test Name, Priority, Status, Duration (ms), Details]
     master = []
+
+    for mid, mlabel, mreason in missing_suites:
+        master.append([
+            mid,
+            "Pipeline Collector",
+            "Deployment Readiness",
+            "Missing Test Artifacts",
+            f"Verify {mlabel} results generated",
+            "Critical",
+            "Blocked",
+            0,
+            mreason,
+        ])
 
     for r in appium_rows:
         master.append([
@@ -211,6 +244,7 @@ def collect_all_datasets():
         "perf_rows": perf_rows,
         "security": security,
         "deploy": deploy,
+        "missing_suites": missing_suites,
         "master": master,
     }
 
@@ -243,13 +277,13 @@ def build_excel_report(data: dict):
 
     # Sheet 4: Appium Results
     appium_rows = [
-        [r["test_id"], r["module"], r["category"], r["test_name"], r["priority"], r["source_file"], r["status"], r["actual_result"]]
+        [r["test_id"], r["module"], r["category"], r["test_name"], r["priority"], r["source_file"], r["status"], r["actual_result"], r.get("screenshot", "")]
         for r in data["appium"].get("results", [])
     ]
     write_table_sheet(
         wb,
         "Appium Results",
-        ["Test ID", "Feature Module", "Category", "Android Test Case", "Priority", "Source Screen", "Status", "Actual Result / Blocker Reason"],
+        ["Test ID", "Feature Module", "Category", "Android Test Case", "Priority", "Source Screen", "Status", "Actual Result / Blocker Reason", "Failure Screenshot"],
         appium_rows,
         status_col_idx=7,
     )
@@ -390,7 +424,14 @@ def build_excel_report(data: dict):
         else "Android Appium Blocked: " + "; ".join(appium_env.get("reasons", ["Unavailable"]))
     )
     dash.cell(row=note_row + 1, column=1, value=appium_note).font = BODY_FONT
-    dash.cell(row=note_row + 2, column=1, value="Execution Mode: Local Expo Web Dist + Express Backend (GitHub Pages deployment disabled)").font = BODY_FONT
+    dash.cell(row=note_row + 2, column=1, value="Execution Mode: Local Expo Web Dist + Express Backend + Android Emulator APK (GitHub Pages disabled)").font = BODY_FONT
+    missing = data.get("missing_suites", [])
+    missing_note = (
+        "Missing Result Files: " + ", ".join(m[1] for m in missing)
+        if missing
+        else "All expected suite JSON artifacts present."
+    )
+    dash.cell(row=note_row + 3, column=1, value=missing_note).font = FAIL_FONT if missing else BODY_FONT
 
     for col_idx, width in enumerate([30, 14, 14, 14, 14, 14, 24], start=1):
         dash.column_dimensions[get_column_letter(col_idx)].width = width
@@ -486,6 +527,7 @@ def build_html_reports(data: dict, stats: dict):
         failures = [r for r in issues if r[6] == "Failed"]
         non_appium_other = [r for r in issues if r[6] != "Failed" and r[1] != "Android Appium"]
         appium_blocked = [r for r in issues if r[6] == "Blocked" and r[1] == "Android Appium"]
+        appium_skipped = [r for r in issues if r[6] == "Skipped" and r[1] == "Android Appium"]
         for r in failures + non_appium_other:
             issue_rows.append(
                 f"<tr><td><code>{escape(str(r[0]))}</code></td><td>{escape(str(r[1]))}</td>"
@@ -497,6 +539,13 @@ def build_html_reports(data: dict, stats: dict):
                 f"<tr><td><code>APP_001–APP_{len(appium_blocked):03d}</code></td><td>Android Appium ({len(appium_blocked)} cases)</td>"
                 f"<td>Full Android Mobile Suite</td><td><span class='badge blocked'>Blocked</span></td>"
                 f"<td>{escape(str(appium_blocked[0][8]))}</td></tr>"
+            )
+        if appium_skipped:
+            skipped_ids = ", ".join(str(r[0]) for r in appium_skipped[:6]) + (f", ... (+{len(appium_skipped) - 6} more)" if len(appium_skipped) > 6 else "")
+            issue_rows.append(
+                f"<tr><td><code>{escape(skipped_ids)}</code></td><td>Android Appium ({len(appium_skipped)} cases)</td>"
+                f"<td>Non-automated / hardware-gated mobile scenarios</td><td><span class='badge skipped'>Skipped</span></td>"
+                f"<td>{escape(str(appium_skipped[0][8]))}</td></tr>"
             )
         issues_html = (
             "<table><thead><tr><th>ID</th><th>Suite</th><th>Test Case</th><th>Status</th><th>Details / Blocker Reason</th></tr></thead>"

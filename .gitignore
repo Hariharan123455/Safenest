@@ -51,3 +51,5 @@ Test Results/JSON/
 Test Results/Logs/
 Test Results/Screenshots/
 Test Results/Summary/
+_raw_*/
+mobile-automation/appium/apk/*.apk

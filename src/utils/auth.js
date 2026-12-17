@@ -39,16 +39,13 @@ export const clearLocalSession = async () => {
 
 export const customAuth = {
   signInWithPassword: async ({ email, password }) => {
+    let response;
     try {
-      const response = await fetch(`${API_BASE_URL}/auth/login`, {
+      response = await fetch(`${API_BASE_URL}/auth/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email, password })
       });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || 'Login failed');
-      await setLocalSession(data.session);
-      return { data };
     } catch (err) {
       // Offline fallback: if backend cannot be reached, simulate smart role auth locally
       console.warn('Network auth failed, falling back to local smart auth:', err.message);
@@ -67,23 +64,24 @@ export const customAuth = {
       await setLocalSession(fallbackSession);
       return { data: { session: fallbackSession, user: fallbackSession.user } };
     }
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'Login failed');
+    await setLocalSession(data.session);
+    return { data };
   },
   
   signUp: async ({ email, password, options }) => {
+    let response;
     try {
-      const response = await fetch(`${API_BASE_URL}/auth/signup`, {
+      response = await fetch(`${API_BASE_URL}/auth/signup`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ 
-          email, 
+        body: JSON.stringify({
+          email,
           password,
           role: options?.data?.role || analyzeRoleFromEmail(email)
         })
       });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || 'Signup failed');
-      await setLocalSession(data.session);
-      return { data };
     } catch (err) {
       console.warn('Network signup failed, fallback:', err.message);
       const role = options?.data?.role || analyzeRoleFromEmail(email);
@@ -101,6 +99,10 @@ export const customAuth = {
       await setLocalSession(fallbackSession);
       return { data: { session: fallbackSession, user: fallbackSession.user } };
     }
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'Signup failed');
+    await setLocalSession(data.session);
+    return { data };
   },
 
   signInWithOtp: async ({ phone }) => {

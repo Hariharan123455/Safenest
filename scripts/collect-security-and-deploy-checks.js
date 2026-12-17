@@ -160,11 +160,11 @@ async function collectDeploymentReadiness() {
   });
 
   // 2. ESLint static analysis
-  const lint = runCmd('npx', ['eslint', 'src/', '--max-warnings=50']);
+  const lint = runCmd('npx', ['eslint', 'src/', 'plugins/', '--max-warnings=50']);
   checks.push({
     test_id: 'DEP_002',
     area: 'Static Analysis',
-    check_name: 'ESLint src/ passes with 0 errors and <=50 warnings',
+    check_name: 'ESLint src/ and plugins/ pass with 0 errors and <=50 warnings',
     priority: 'High',
     status: lint.code === 0 ? 'Passed' : 'Failed',
     actual_result: lint.code === 0 ? '0 ESLint errors (<=50 warnings threshold)' : (lint.stdout || lint.stderr).slice(0, 300),
@@ -234,8 +234,12 @@ async function collectDeploymentReadiness() {
     'automation/pages/dashboard_page.py',
     'automation/pages/login_page.py',
     'automation/tests/run_suite.py',
+    'automation/reporting/generate_reports.py',
     'mobile-automation/appium/config/capabilities.py',
     'mobile-automation/appium/data/test_cases.py',
+    'mobile-automation/appium/pages/android_base_page.py',
+    'mobile-automation/appium/pages/android_login_page.py',
+    'mobile-automation/appium/pages/android_dashboard_page.py',
     'mobile-automation/appium/tests/run_appium_suite.py',
   ]);
   checks.push({

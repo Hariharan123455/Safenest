@@ -82,6 +82,11 @@ def build_android_capabilities(apk_path: str, device_name: str = ANDROID_DEVICE_
         "appium:appPackage": ANDROID_APP_PACKAGE,
         "appium:appActivity": ANDROID_APP_ACTIVITY,
         "appium:autoGrantPermissions": True,
+        "appium:autoDismissAlerts": False,
+        "appium:disableWindowAnimation": True,
         "appium:noReset": False,
-        "appium:newCommandTimeout": 120,
+        "appium:newCommandTimeout": 180,
+        "appium:adbExecTimeout": 60000,
+        "appium:androidInstallTimeout": 90000,
+        "appium:uiautomator2ServerInstallTimeout": 90000,
     }
