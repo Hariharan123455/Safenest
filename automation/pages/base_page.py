@@ -2,6 +2,7 @@ from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.support import expected_conditions as EC
 from automation.config.settings import BASE_URL, EXPLICIT_WAIT
 
+
 class BasePage:
     def __init__(self, driver):
         self.driver = driver
@@ -10,12 +11,23 @@ class BasePage:
     def open(self, path: str = ""):
         target = BASE_URL + path.lstrip("/")
         self.driver.get(target)
+        self.wait_document_ready()
+
+    def wait_document_ready(self):
+        self.wait.until(lambda d: d.execute_script("return document.readyState") == "complete")
+
+    def wait_present(self, locator):
+        return self.wait.until(EC.presence_of_element_located(locator))
 
     def wait_visible(self, locator):
         return self.wait.until(EC.visibility_of_element_located(locator))
 
+    def wait_url_contains(self, fragment: str):
+        return self.wait.until(EC.url_contains(fragment))
+
     def click(self, locator):
         el = self.wait.until(EC.element_to_be_clickable(locator))
+        self.driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", el)
         el.click()
         return el
 
@@ -24,3 +36,10 @@ class BasePage:
         el.clear()
         el.send_keys(text)
         return el
+
+    def get_severe_console_errors(self):
+        try:
+            logs = self.driver.get_log("browser")
+        except Exception:
+            return []
+        return [entry for entry in logs if entry.get("level") == "SEVERE"]

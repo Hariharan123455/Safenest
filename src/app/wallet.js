@@ -35,16 +35,6 @@ export default function WalletScreen() {
   const [razorpayModalVisible, setRazorpayModalVisible] = useState(false);
   const [rzpOrderId, setRzpOrderId] = useState('');
 
-  useEffect(() => {
-    const init = async () => {
-      const { data } = await customAuth.getSession();
-      const uid = data?.session?.user?.id || 'u_customer';
-      setActiveUserId(uid);
-      await fetchWalletData(uid);
-    };
-    init();
-  }, []);
-
   const fetchWalletData = async (uid = activeUserId) => {
     try {
       const uRes = await fetch(`${API_BASE_URL}/users/${uid}`);
@@ -71,6 +61,16 @@ export default function WalletScreen() {
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    const init = async () => {
+      const { data } = await customAuth.getSession();
+      const uid = data?.session?.user?.id || 'u_customer';
+      setActiveUserId(uid);
+      await fetchWalletData(uid);
+    };
+    init();
+  }, []);
 
   
   

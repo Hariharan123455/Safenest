@@ -102,35 +102,6 @@ export default function HomeDashboard() {
     { name: 'Caretaker', icon: 'shield-account-outline', color: '#64748B', isMci: true }
   ];
 
-  // Auth Initialization
-  useEffect(() => {
-    const checkSession = async () => {
-      const { data } = await customAuth.getSession();
-      if (!data?.session) {
-        router.replace('/login');
-        return;
-      }
-      setSession(data.session);
-      const userEmail = data.session.user?.email || '';
-      const userRole = data.session.user?.role || data.session.user?.user_metadata?.role || analyzeRoleFromEmail(userEmail);
-      setRole(userRole);
-    };
-
-    checkSession();
-    requestUserLocation();
-  }, []);
-
-  // Periodic Data Polling
-  useEffect(() => {
-    if (session) {
-      fetchData();
-      const interval = setInterval(() => {
-        fetchData(true);
-      }, 4000);
-      return () => clearInterval(interval);
-    }
-  }, [role, session]);
-
   const requestUserLocation = async () => {
     setIsLocating(true);
     try {
@@ -203,6 +174,52 @@ export default function HomeDashboard() {
       setLoading(false);
     }
   };
+
+  // Auth Initialization
+  useEffect(() => {
+    let active = true;
+    const checkSession = async () => {
+      const { data } = await customAuth.getSession();
+      if (!active) return;
+      if (!data?.session) {
+        router.replace('/login');
+        return;
+      }
+      setSession(data.session);
+      const userEmail = data.session.user?.email || '';
+      const userRole = data.session.user?.role || data.session.user?.user_metadata?.role || analyzeRoleFromEmail(userEmail);
+      setRole(userRole);
+    };
+
+    checkSession();
+    Promise.resolve().then(() => {
+      if (active) {
+        requestUserLocation();
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Periodic Data Polling
+  useEffect(() => {
+    if (session) {
+      let active = true;
+      Promise.resolve().then(() => {
+        if (active) {
+          fetchData();
+        }
+      });
+      const interval = setInterval(() => {
+        fetchData(true);
+      }, 4000);
+      return () => {
+        active = false;
+        clearInterval(interval);
+      };
+    }
+  }, [role, session]);
 
   // Identify Current Worker (if role is worker)
   const currentWorker = useMemo(() => {

@@ -56,41 +56,6 @@ export default function BookingDetailScreen() {
   // Chat scroll ref
   const chatScrollRef = useRef();
 
-  useEffect(() => {
-    customAuth.getSession().then(({ data }) => {
-      if (data?.session?.user) {
-        setCurrentUser(data.session.user);
-        setUserRole(data.session.user.role || data.session.user.user_metadata?.role || 'customer');
-      }
-    });
-    fetchBooking();
-    // Poll booking & chat every 4 seconds
-    const interval = setInterval(() => {
-      pollData();
-    }, 4000);
-    return () => clearInterval(interval);
-  }, [id]);
-
-  useEffect(() => {
-    // Run simulated marker motion on map when booking is Accepted or Active
-    if (booking?.status === 'Accepted' || booking?.status === 'Active') {
-      Animated.loop(
-        Animated.sequence([
-          Animated.timing(markerAnim, {
-            toValue: 1,
-            duration: 15000,
-            useNativeDriver: false
-          }),
-          Animated.timing(markerAnim, {
-            toValue: 0,
-            duration: 0,
-            useNativeDriver: false
-          })
-        ])
-      ).start();
-    }
-  }, [booking?.status]);
-
   const fetchBooking = async () => {
     try {
       const response = await fetch(`${API_BASE_URL}/bookings`);
@@ -148,6 +113,49 @@ export default function BookingDetailScreen() {
       }
     }
   };
+
+  useEffect(() => {
+    let active = true;
+    customAuth.getSession().then(({ data }) => {
+      if (active && data?.session?.user) {
+        setCurrentUser(data.session.user);
+        setUserRole(data.session.user.role || data.session.user.user_metadata?.role || 'customer');
+      }
+    });
+    Promise.resolve().then(() => {
+      if (active) {
+        fetchBooking();
+      }
+    });
+    // Poll booking & chat every 4 seconds
+    const interval = setInterval(() => {
+      pollData();
+    }, 4000);
+    return () => {
+      active = false;
+      clearInterval(interval);
+    };
+  }, [id]);
+
+  useEffect(() => {
+    // Run simulated marker motion on map when booking is Accepted or Active
+    if (booking?.status === 'Accepted' || booking?.status === 'Active') {
+      Animated.loop(
+        Animated.sequence([
+          Animated.timing(markerAnim, {
+            toValue: 1,
+            duration: 15000,
+            useNativeDriver: false
+          }),
+          Animated.timing(markerAnim, {
+            toValue: 0,
+            duration: 0,
+            useNativeDriver: false
+          })
+        ])
+      ).start();
+    }
+  }, [booking?.status]);
 
   const sendMessage = async () => {
     if (!typedMessage.trim()) return;
@@ -358,17 +366,6 @@ export default function BookingDetailScreen() {
       </View>
     );
   }
-
-  // Simulated path coordinates
-  const markerX = markerAnim.interpolate({
-    inputRange: [0, 0.5, 1],
-    outputRange: [60, 140, 260] // coordinate path in custom vector map
-  });
-
-  const markerY = markerAnim.interpolate({
-    inputRange: [0, 0.5, 1],
-    outputRange: [80, 120, 150]
-  });
 
   return (
     <SafeAreaView style={styles.container}>

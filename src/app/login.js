@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import {
   StyleSheet,
   Text,
@@ -29,10 +29,6 @@ export default function UnifiedLoginScreen() {
   const [isSignUp, setIsSignUp] = useState(false);
   const [loading, setLoading] = useState(false);
   const [activeRole, setActiveRole] = useState('customer');
-
-  useEffect(() => {
-    setActiveRole(analyzeRoleFromEmail(email));
-  }, [email]);
 
   const handleAuth = async () => {
     if (!email.trim()) {
@@ -255,7 +251,10 @@ export default function UnifiedLoginScreen() {
                   placeholder="e.g. customer@test.com / worker@test.com"
                   placeholderTextColor="#64748B"
                   value={email}
-                  onChangeText={setEmail}
+                  onChangeText={(text) => {
+                    setEmail(text);
+                    setActiveRole(analyzeRoleFromEmail(text));
+                  }}
                   autoCapitalize="none"
                   keyboardType="email-address"
                 />
