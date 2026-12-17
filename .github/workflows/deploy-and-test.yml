@@ -218,10 +218,15 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Setup Gradle Cache
-        uses: gradle/actions/setup-gradle@v6
+      - name: Cache Gradle Dependencies & Wrapper
+        uses: actions/cache@v5
         with:
-          cache-provider: 'basic'
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('package-lock.json', 'app.json') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
 
       - name: Setup Android SDK & Platform Tools
         uses: android-actions/setup-android@v4
@@ -239,7 +244,9 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r mobile-automation/appium/requirements.txt
           npm install -g appium@2
+          appium --version
           appium driver install uiautomator2
+          appium driver list --installed
 
       - name: Generate Native Android Project & Build Self-Contained APK
         env:
