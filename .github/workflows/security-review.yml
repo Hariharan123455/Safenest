@@ -100,8 +100,10 @@ jobs:
       - name: Run npm audit (fail on high/critical)
         run: npm audit --audit-level=high
 
-      - name: Validate Backend Syntax
-        run: node -c server.js
+      - name: Validate Backend Syntax & Run Unit/Security/Functional Suite
+        run: |
+          node -c server.js
+          node tests/run-suite.js
 
       - name: Start Backend, Run API Checks & Baseline Load Test
         env:

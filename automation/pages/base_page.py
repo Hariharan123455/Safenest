@@ -37,12 +37,14 @@ class BasePage:
         el = self.wait_visible(locator)
         self.driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", el)
         el.click()
-        el.clear()
         if el.get_attribute("value"):
             modifier = Keys.COMMAND if platform.system() == "Darwin" else Keys.CONTROL
             el.send_keys(modifier, "a")
             el.send_keys(Keys.BACKSPACE)
-        el.send_keys(text)
+        if el.get_attribute("value"):
+            el.clear()
+        if text:
+            el.send_keys(text)
         return el
 
     def get_severe_console_errors(self):

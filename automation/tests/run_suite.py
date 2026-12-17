@@ -12,6 +12,7 @@ if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
 from selenium.webdriver.common.by import By
+from selenium.webdriver.common.keys import Keys
 from automation.config.settings import BASE_URL, validate_live_url
 from automation.drivers.driver_factory import create_driver
 from automation.pages.dashboard_page import DashboardPage
@@ -39,7 +40,7 @@ def clear_client_session(driver):
     driver.execute_script("window.localStorage.clear(); window.sessionStorage.clear();")
 
 
-def run_check(results, driver, logger, test_id, module, name, priority, fn):
+def run_check(results, driver, logger, test_id, module, name, priority, fn, category="Selenium Testing"):
     t0 = time.time()
     screenshot_path = ""
     try:
@@ -56,6 +57,7 @@ def run_check(results, driver, logger, test_id, module, name, priority, fn):
     results.append({
         "test_id": test_id,
         "module": module,
+        "category": category,
         "test_name": name,
         "priority": priority,
         "status": status,
@@ -261,6 +263,168 @@ def run():
             finally:
                 driver.set_window_size(1440, 900)
 
+        def check_password_visibility_toggle():
+            login_page.open_login()
+            login_page.wait_loaded()
+            pw = login_page.wait_visible(LoginPage.PASSWORD_INPUT)
+            initial_type = pw.get_attribute("type")
+            if initial_type != "password":
+                raise AssertionError(f"Expected initial type='password', got '{initial_type}'")
+            login_page.click(LoginPage.PASSWORD_TOGGLE_BTN)
+            toggled_type = login_page.wait_visible(LoginPage.PASSWORD_INPUT).get_attribute("type")
+            if toggled_type != "text":
+                raise AssertionError(f"Expected toggled type='text', got '{toggled_type}'")
+            login_page.click(LoginPage.PASSWORD_TOGGLE_BTN)
+            reverted_type = login_page.wait_visible(LoginPage.PASSWORD_INPUT).get_attribute("type")
+            if reverted_type != "password":
+                raise AssertionError(f"Expected reverted type='password', got '{reverted_type}'")
+            return "Password visibility toggled password -> text -> password"
+
+        def check_specific_worker_portal_chips():
+            login_page.open_login()
+            login_page.wait_loaded()
+            expected = [
+                (LoginPage.PRIYA_COOK_CHIP, "priya.worker@test.com"),
+                (LoginPage.RAJESH_CLEANER_CHIP, "rajesh.worker@test.com"),
+                (LoginPage.ANITA_BABYSITTER_CHIP, "anita.worker@test.com"),
+                (LoginPage.VIKRAM_DRIVER_CHIP, "vikram.worker@test.com"),
+                (LoginPage.AMIT_ELECTRICIAN_CHIP, "amit.worker@test.com"),
+            ]
+            for locator, expected_email in expected:
+                login_page.click(locator)
+                val = login_page.wait_visible(LoginPage.EMAIL_INPUT).get_attribute("value")
+                badge = login_page.wait_visible(LoginPage.ROLE_BADGE).text
+                if val != expected_email or "WORKER ROLE" not in badge:
+                    raise AssertionError(f"Expected {expected_email}/WORKER ROLE, got {val}/{badge}")
+            return "All 5 specific worker portal chips updated email and WORKER ROLE"
+
+        def check_empty_email_login_blocked():
+            clear_client_session(driver)
+            login_page.open_login()
+            login_page.wait_loaded()
+            email_el = login_page.wait_visible(LoginPage.EMAIL_INPUT)
+            if email_el.get_attribute("value"):
+                login_page.type_text(LoginPage.EMAIL_INPUT, "")
+            login_page.click(LoginPage.SUBMIT_BTN)
+            # App must stay on /login without saving session
+            dash.wait_visible(LoginPage.EMAIL_INPUT)
+            session_raw = driver.execute_script("return window.localStorage.getItem('safenest_auth_session');")
+            if session_raw:
+                raise AssertionError("Session should not be created when email is empty")
+            if "/login" not in driver.current_url:
+                raise AssertionError(f"Expected to remain on /login, got {driver.current_url}")
+            return "Empty email blocked login and stayed on /login"
+
+        def check_customer_dashboard_tabs():
+            clear_client_session(driver)
+            login_page.open_login()
+            login_page.wait_loaded()
+            login_page.click(LoginPage.CUSTOMER_CHIP)
+            login_page.click(LoginPage.SUBMIT_BTN)
+            dash.wait.until(lambda d: "/login" not in d.current_url)
+            dash.wait_for_dashboard_text("CUSTOMER PORTAL")
+
+            dash.click(DashboardPage.TAB_BOOKINGS)
+            dash.wait_for_dashboard_text("Your Bookings & Services")
+
+            dash.click(DashboardPage.TAB_MAP)
+            dash.wait_for_dashboard_text("MapTiler Safety Radar Active")
+
+            dash.click(DashboardPage.TAB_SETTINGS)
+            dash.wait_for_dashboard_text("SafeNest In-App Wallet")
+
+            dash.click(DashboardPage.TAB_HOME)
+            dash.wait_for_dashboard_text("EMERGENCY SAFETY RADAR")
+            return "All 4 dashboard bottom tabs (Home, Bookings, Live Map, Settings) switched cleanly"
+
+        def check_customer_category_and_search_filter():
+            dash.click(DashboardPage.TAB_HOME)
+            dash.wait_for_dashboard_text("Domestic Assistance Categories")
+            dash.click(DashboardPage.CATEGORY_COOK)
+            dash.click(DashboardPage.CATEGORY_ALL)
+            search_el = dash.type_text(DashboardPage.SEARCH_INPUT, "Cook")
+            if search_el.get_attribute("value") != "Cook":
+                raise AssertionError("Search input did not hold typed query")
+            dash.type_text(DashboardPage.SEARCH_INPUT, "")
+            return "Category chips and search input interacted without error"
+
+        def check_dark_light_theme_toggle():
+            def logo_color():
+                logo = dash.wait_visible(DashboardPage.BRAND_HEADER)
+                return driver.execute_script("return window.getComputedStyle(arguments[0]).color;", logo)
+            before_color = logo_color()
+            toggle_btns = driver.find_elements(By.XPATH, "//div[@dir='auto' and contains(normalize-space(.), '₹')]/ancestor::*[@tabindex='0']/preceding-sibling::*[@tabindex='0']")
+            if toggle_btns:
+                toggle_btns[0].click()
+            else:
+                driver.execute_script(
+                    "const btns = document.querySelectorAll('[tabindex=\"0\"]'); if (btns[0]) btns[0].click();"
+                )
+            dash.wait.until(lambda _d: logo_color() != before_color)
+            after_color = logo_color()
+            return f"Theme toggle updated SAFENEST header color ({before_color} -> {after_color})"
+
+        def check_settings_emergency_phone_validation():
+            dash.click(DashboardPage.TAB_SETTINGS)
+            dash.wait_for_dashboard_text("Emergency Contacts (SOS Radar)")
+            dash.type_text(DashboardPage.EMERGENCY_PHONE_INPUT, "12345")
+            dash.click(DashboardPage.ADD_BTN)
+            contacts = driver.find_elements(By.XPATH, "//div[@dir='auto' and normalize-space(.)='12345']")
+            if contacts:
+                raise AssertionError("Short 5-digit emergency contact should be rejected")
+            return "Short 5-digit emergency phone rejected without adding contact"
+
+        def check_switch_role_signout():
+            dash.click(DashboardPage.SWITCH_ROLE_BTN)
+            dash.wait.until(lambda d: "/login" in d.current_url)
+            login_page.wait_loaded()
+            session_raw = driver.execute_script("return window.localStorage.getItem('safenest_auth_session');")
+            if session_raw:
+                raise AssertionError("Session was not cleared after clicking Switch")
+            return "Switch button cleared session and redirected to /login"
+
+        def check_ai_assistant_chat_and_score():
+            dash.open("ai-assistant")
+            dash.wait_for_dashboard_text("NestAI")
+            switches = driver.find_elements(By.CSS_SELECTOR, "input[type='checkbox']")
+            if len(switches) < 4:
+                raise AssertionError(f"Expected 4 safety toggles on AI Assistant, found {len(switches)}")
+            # Toggle Face Check (+10%) from off -> on
+            switches[3].click()
+            dash.wait_for_dashboard_text("100%")
+            chat_input = dash.type_text(
+                (By.CSS_SELECTOR, "input[placeholder*='Ask NestAI' i]"),
+                "How does KYC verification work?",
+            )
+            chat_input.send_keys(Keys.ENTER)
+            dash.wait_for_dashboard_text("KYC")
+            return "Safety score reached 100% and NestAI responded to prompt"
+
+        def check_wallet_quick_select_amounts():
+            dash.open("wallet")
+            dash.wait_for_dashboard_text("Secure Payment Wallet")
+            quick_500 = dash.wait_visible((By.XPATH, "//div[@dir='auto' and normalize-space(.)='+₹500']"))
+            quick_500.click()
+            amt_input = dash.wait_visible((By.CSS_SELECTOR, "input[placeholder*='Enter amount' i]"))
+            val = amt_input.get_attribute("value")
+            if val != "500":
+                raise AssertionError(f"Expected quick-select amount '500', got '{val}'")
+            return "Wallet +₹500 quick-select populated amount input"
+
+        def check_all_exported_routes_desktop_layout():
+            driver.set_window_size(1440, 900)
+            for route in ("login", "ai-assistant", "wallet", "booking-detail"):
+                dash.open(route)
+                dash.wait_document_ready()
+                metrics = driver.execute_script(
+                    "return {scrollWidth: document.documentElement.scrollWidth, innerWidth: window.innerWidth, textLen: (document.body.innerText || '').trim().length};"
+                )
+                if metrics["textLen"] == 0:
+                    raise AssertionError(f"Route /{route} rendered empty body")
+                if metrics["scrollWidth"] > metrics["innerWidth"] + 2:
+                    raise AssertionError(f"Overflow on /{route}: {metrics}")
+            return "All exported routes rendered cleanly with zero overflow"
+
         def check_no_unexpected_console_errors():
             errors = dash.get_severe_console_errors()
             offline_api = []
@@ -278,26 +442,37 @@ def run():
                 f"({len(offline_api)} expected offline localhost:5001 API errors)"
             )
 
-        run_check(results, driver, logger, "E2E_001", "Smoke", "Initial load & redirect to Login", "Critical", check_initial_load_and_redirect)
-        run_check(results, driver, logger, "E2E_002", "Assets", "Same-origin CSS/JS assets load without 404", "Critical", check_static_assets_loaded)
-        run_check(results, driver, logger, "E2E_003", "Accessibility", "HTML lang and readyState", "Medium", check_document_accessibility_basics)
-        run_check(results, driver, logger, "E2E_004", "Forms", "Login email and password inputs enabled", "High", check_login_inputs_present)
-        run_check(results, driver, logger, "E2E_005", "Authentication", "Customer quick role chip", "High", check_quick_role_customer)
-        run_check(results, driver, logger, "E2E_006", "Authentication", "Worker quick role chip", "High", check_quick_role_worker)
-        run_check(results, driver, logger, "E2E_007", "Authentication", "Admin quick role chip", "High", check_quick_role_admin)
-        run_check(results, driver, logger, "E2E_008", "Input Validation", "Dynamic role detection from email", "High", check_dynamic_role_detection)
-        run_check(results, driver, logger, "E2E_009", "UI Validation", "Sign In / Create Account tab toggle", "Medium", check_mode_switcher)
-        run_check(results, driver, logger, "E2E_010", "UI Validation", "Security footer visible", "Low", check_security_footer)
-        run_check(results, driver, logger, "E2E_011", "Navigation", "Role login redirect routes", "High", check_login_route_redirects)
-        run_check(results, driver, logger, "E2E_012", "Navigation", "AI Assistant route loads NestAI", "High", check_ai_assistant_route)
-        run_check(results, driver, logger, "E2E_013", "Navigation", "Wallet route renders content", "High", check_wallet_route)
-        run_check(results, driver, logger, "E2E_014", "Navigation", "Booking detail route renders content", "Medium", check_booking_detail_route)
-        run_check(results, driver, logger, "E2E_015", "Session Management", "Customer login & session persistence", "Critical", check_customer_login_flow)
-        run_check(results, driver, logger, "E2E_016", "Authorization", "Worker login & portal routing", "Critical", check_worker_login_flow)
-        run_check(results, driver, logger, "E2E_017", "Authorization", "Admin login & portal routing", "Critical", check_admin_login_flow)
-        run_check(results, driver, logger, "E2E_018", "Responsive Design", "Desktop viewport (1440x900) no overflow", "Medium", check_desktop_viewport_no_overflow)
-        run_check(results, driver, logger, "E2E_019", "Responsive Design", "Mobile viewport (390x844) no overflow", "Medium", check_mobile_viewport_responsive)
-        run_check(results, driver, logger, "E2E_020", "Error Handling", "No unexpected severe console errors", "Critical", check_no_unexpected_console_errors)
+        run_check(results, driver, logger, "E2E_001", "Smoke", "Initial load & redirect to Login", "Critical", check_initial_load_and_redirect, "Selenium Testing")
+        run_check(results, driver, logger, "E2E_002", "Assets", "Same-origin CSS/JS assets load without 404", "Critical", check_static_assets_loaded, "Selenium Testing")
+        run_check(results, driver, logger, "E2E_003", "Accessibility", "HTML lang and readyState", "Medium", check_document_accessibility_basics, "UI/UX Testing")
+        run_check(results, driver, logger, "E2E_004", "Forms", "Login email and password inputs enabled", "High", check_login_inputs_present, "UI/UX Testing")
+        run_check(results, driver, logger, "E2E_005", "Authentication", "Customer quick role chip", "High", check_quick_role_customer, "Functional Testing")
+        run_check(results, driver, logger, "E2E_006", "Authentication", "Worker quick role chip", "High", check_quick_role_worker, "Functional Testing")
+        run_check(results, driver, logger, "E2E_007", "Authentication", "Admin quick role chip", "High", check_quick_role_admin, "Functional Testing")
+        run_check(results, driver, logger, "E2E_008", "Input Validation", "Dynamic role detection from email", "High", check_dynamic_role_detection, "Validation Testing")
+        run_check(results, driver, logger, "E2E_009", "UI Validation", "Sign In / Create Account tab toggle", "Medium", check_mode_switcher, "UI/UX Testing")
+        run_check(results, driver, logger, "E2E_010", "UI Validation", "Security footer visible", "Low", check_security_footer, "UI/UX Testing")
+        run_check(results, driver, logger, "E2E_011", "Navigation", "Role login redirect routes", "High", check_login_route_redirects, "Selenium Testing")
+        run_check(results, driver, logger, "E2E_012", "Navigation", "AI Assistant route loads NestAI", "High", check_ai_assistant_route, "Selenium Testing")
+        run_check(results, driver, logger, "E2E_013", "Navigation", "Wallet route renders content", "High", check_wallet_route, "Selenium Testing")
+        run_check(results, driver, logger, "E2E_014", "Navigation", "Booking detail route renders content", "Medium", check_booking_detail_route, "Selenium Testing")
+        run_check(results, driver, logger, "E2E_015", "Session Management", "Customer login & session persistence", "Critical", check_customer_login_flow, "Selenium Testing")
+        run_check(results, driver, logger, "E2E_016", "Authorization", "Worker login & portal routing", "Critical", check_worker_login_flow, "Selenium Testing")
+        run_check(results, driver, logger, "E2E_017", "Authorization", "Admin login & portal routing", "Critical", check_admin_login_flow, "Selenium Testing")
+        run_check(results, driver, logger, "E2E_018", "Responsive Design", "Desktop viewport (1440x900) no overflow", "Medium", check_desktop_viewport_no_overflow, "UI/UX Testing")
+        run_check(results, driver, logger, "E2E_019", "Responsive Design", "Mobile viewport (390x844) no overflow", "Medium", check_mobile_viewport_responsive, "UI/UX Testing")
+        run_check(results, driver, logger, "E2E_020", "UI Interaction", "Password visibility eye toggle", "Medium", check_password_visibility_toggle, "UI/UX Testing")
+        run_check(results, driver, logger, "E2E_021", "Authentication", "All 5 worker portal quick chips", "High", check_specific_worker_portal_chips, "UI/UX Testing")
+        run_check(results, driver, logger, "E2E_022", "Validation", "Empty email login blocked", "High", check_empty_email_login_blocked, "Validation Testing")
+        run_check(results, driver, logger, "E2E_023", "Navigation", "Customer 4-tab bar switching", "Critical", check_customer_dashboard_tabs, "Functional Testing")
+        run_check(results, driver, logger, "E2E_024", "Discovery", "Category filter & search input", "High", check_customer_category_and_search_filter, "Functional Testing")
+        run_check(results, driver, logger, "E2E_025", "UI Theme", "Header Dark/Light mode toggle", "Medium", check_dark_light_theme_toggle, "UI/UX Testing")
+        run_check(results, driver, logger, "E2E_026", "Validation", "Short emergency phone rejected in UI", "High", check_settings_emergency_phone_validation, "Validation Testing")
+        run_check(results, driver, logger, "E2E_027", "Session Management", "Switch role button signs out to /login", "Critical", check_switch_role_signout, "Functional Testing")
+        run_check(results, driver, logger, "E2E_028", "AI Assistant", "NestAI safety score toggles & prompt reply", "High", check_ai_assistant_chat_and_score, "Functional Testing")
+        run_check(results, driver, logger, "E2E_029", "Wallet", "Wallet quick-select +₹500 button", "High", check_wallet_quick_select_amounts, "Functional Testing")
+        run_check(results, driver, logger, "E2E_030", "Responsive Design", "All exported routes render cleanly on desktop", "High", check_all_exported_routes_desktop_layout, "UI/UX Testing")
+        run_check(results, driver, logger, "E2E_031", "Error Handling", "No unexpected severe console errors across suite", "Critical", check_no_unexpected_console_errors, "Selenium Testing")
     except Exception as exc:
         logger.error("Selenium suite aborted due to setup error: %s", exc)
         if driver is not None:
@@ -305,6 +480,7 @@ def run():
         results.append({
             "test_id": "E2E_000",
             "module": "Setup",
+            "category": "Selenium Testing",
             "test_name": "WebDriver initialization",
             "priority": "Critical",
             "status": "Failed",
@@ -338,7 +514,7 @@ def run():
         }, f, indent=2)
 
     rows = "\n".join(
-        f"| {r['test_id']} | {r['module']} | {r['test_name']} | {r['status']} | {r['execution_time_ms']}ms | {r['actual_result'].replace('|', '/')} |"
+        f"| {r['test_id']} | {r['category']} | {r['test_name']} | {r['status']} | {r['execution_time_ms']}ms | {r['actual_result'].replace('|', '/')} |"
         for r in results
     )
     with open("Test Results/Summary/summary.md", "w") as f:
@@ -350,7 +526,7 @@ def run():
             f"- **Failed:** {failed}\n"
             f"- **Pass Percentage:** {pass_rate}%\n"
             f"- **Execution Duration:** {duration}s\n\n"
-            f"| ID | Module | Test | Status | Duration | Details |\n"
+            f"| ID | Category | Test | Status | Duration | Details |\n"
             f"| --- | --- | --- | --- | --- | --- |\n"
             f"{rows}\n"
         )

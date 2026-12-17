@@ -6,6 +6,15 @@ class DashboardPage(BasePage):
     BRAND_HEADER = (By.XPATH, "//div[@dir='auto' and normalize-space(.)='SAFENEST']")
     SEARCH_INPUT = (By.CSS_SELECTOR, "input[placeholder*='Search' i]")
     SOS_BUTTON = (By.XPATH, "//div[@dir='auto' and contains(normalize-space(.), 'SOS')]")
+    SWITCH_ROLE_BTN = (By.XPATH, "//div[@dir='auto' and normalize-space(.)='Switch']")
+    TAB_HOME = (By.XPATH, "//div[@dir='auto' and normalize-space(.)='Home']")
+    TAB_BOOKINGS = (By.XPATH, "//div[@dir='auto' and normalize-space(.)='Bookings']")
+    TAB_MAP = (By.XPATH, "//div[@dir='auto' and normalize-space(.)='Live Map']")
+    TAB_SETTINGS = (By.XPATH, "//div[@dir='auto' and normalize-space(.)='Settings']")
+    CATEGORY_ALL = (By.XPATH, "//div[@dir='auto' and normalize-space(.)='All']")
+    CATEGORY_COOK = (By.XPATH, "//div[@dir='auto' and normalize-space(.)='Cook']")
+    EMERGENCY_PHONE_INPUT = (By.CSS_SELECTOR, "input[placeholder*='Emergency Phone' i]")
+    ADD_BTN = (By.XPATH, "//div[@dir='auto' and normalize-space(.)='Add']")
 
     def open_home(self):
         self.open("")

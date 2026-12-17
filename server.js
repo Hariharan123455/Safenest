@@ -7,7 +7,7 @@ const path = require('path');
 
 const app = express();
 const PORT = process.env.PORT || 5001;
-const DB_FILE = path.join(__dirname, 'db.json');
+const DB_FILE = process.env.DB_FILE ? path.resolve(process.env.DB_FILE) : path.join(__dirname, 'db.json');
 const IS_PRODUCTION = process.env.NODE_ENV === 'production';
 
 // Disable Express fingerprint header
@@ -319,15 +319,16 @@ const initialData = {
 // Helper function to read database
 function readDB() {
   if (!fs.existsSync(DB_FILE)) {
-    fs.writeFileSync(DB_FILE, JSON.stringify(initialData, null, 2));
-    return initialData;
+    const clone = JSON.parse(JSON.stringify(initialData));
+    fs.writeFileSync(DB_FILE, JSON.stringify(clone, null, 2));
+    return clone;
   }
   try {
     const data = fs.readFileSync(DB_FILE, 'utf8');
     return JSON.parse(data);
   } catch (err) {
     console.error('Error reading db.json, returning initialData:', err);
-    return initialData;
+    return JSON.parse(JSON.stringify(initialData));
   }
 }
 
@@ -1349,10 +1350,27 @@ app.use((err, req, res, _next) => {
   if (err && err.type === 'entity.parse.failed') {
     return res.status(400).json({ error: 'Invalid JSON payload' });
   }
+  if (err && err.type === 'entity.too.large') {
+    return res.status(413).json({ error: 'Payload too large' });
+  }
   console.error('[SAFENEST Backend] Unhandled error:', err?.message || err);
   return res.status(500).json({ error: 'Internal server error' });
 });
 
-app.listen(PORT, '0.0.0.0', () => {
-  console.log(`[SAFENEST Backend] Server listening on http://0.0.0.0:${PORT}`);
-});
+if (require.main === module) {
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`[SAFENEST Backend] Server listening on http://0.0.0.0:${PORT}`);
+  });
+}
+
+module.exports = {
+  app,
+  hashPassword,
+  verifyPassword,
+  sanitizeUser,
+  determineRoleFromEmail,
+  recalculateWorkerRating,
+  refundBookingToCustomer,
+  readDB,
+  writeDB,
+};
