@@ -1,0 +1,10 @@
+title = "SafeNest Gitleaks Configuration"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Allow public client-side Supabase publishable keys (RLS-enforced). Secret keys (sb_secret_*) remain blocked."
+regexes = [
+  '''sb_publishable_[A-Za-z0-9_-]+'''
+]

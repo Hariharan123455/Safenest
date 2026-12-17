@@ -1,15 +1,127 @@
 require('dotenv').config();
 const express = require('express');
 const cors = require('cors');
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 
 const app = express();
 const PORT = process.env.PORT || 5001;
 const DB_FILE = path.join(__dirname, 'db.json');
+const IS_PRODUCTION = process.env.NODE_ENV === 'production';
 
-app.use(cors());
-app.use(express.json());
+// Disable Express fingerprint header
+app.disable('x-powered-by');
+
+// Security headers (defense-in-depth without extra dependencies)
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy', 'geolocation=(), microphone=(), camera=()');
+  res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+  next();
+});
+
+// Restricted CORS allowlist (override via comma-separated ALLOWED_ORIGINS env var)
+const defaultAllowedOrigins = [
+  'https://hariharan123455.github.io',
+  'http://localhost:8081',
+  'http://localhost:19006',
+  'http://localhost:5001',
+  'http://127.0.0.1:8081',
+  'http://127.0.0.1:19006',
+  'http://127.0.0.1:5001'
+];
+const configuredOrigins = (process.env.ALLOWED_ORIGINS || '')
+  .split(',')
+  .map(o => o.trim())
+  .filter(Boolean);
+const allowedOrigins = new Set(configuredOrigins.length > 0 ? configuredOrigins : defaultAllowedOrigins);
+
+app.use(cors({
+  origin: (origin, callback) => {
+    if (!origin || allowedOrigins.has(origin)) {
+      return callback(null, true);
+    }
+    if (!IS_PRODUCTION && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) {
+      return callback(null, true);
+    }
+    return callback(new Error('CORS origin not allowed'));
+  },
+  methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization']
+}));
+
+app.use(express.json({ limit: '100kb' }));
+
+// Lightweight security helpers
+function hashPassword(plainPassword) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(String(plainPassword), salt, 64).toString('hex');
+  return `scrypt$${salt}$${derived}`;
+}
+
+function timingSafeEqualString(a, b) {
+  const aHash = crypto.createHash('sha256').update(String(a)).digest();
+  const bHash = crypto.createHash('sha256').update(String(b)).digest();
+  return crypto.timingSafeEqual(aHash, bHash);
+}
+
+function verifyPassword(inputPassword, storedPassword) {
+  if (typeof inputPassword !== 'string' || typeof storedPassword !== 'string' || !storedPassword) {
+    return { valid: false, needsMigration: false };
+  }
+  if (storedPassword.startsWith('scrypt$')) {
+    const parts = storedPassword.split('$');
+    if (parts.length !== 3) return { valid: false, needsMigration: false };
+    const [, salt, storedHex] = parts;
+    const derived = crypto.scryptSync(inputPassword, salt, 64);
+    const storedBuf = Buffer.from(storedHex, 'hex');
+    if (derived.length !== storedBuf.length) return { valid: false, needsMigration: false };
+    return { valid: crypto.timingSafeEqual(derived, storedBuf), needsMigration: false };
+  }
+  // Legacy plaintext compatibility for existing demo seed records; migrated on login
+  const valid = timingSafeEqualString(inputPassword, storedPassword);
+  return { valid, needsMigration: valid };
+}
+
+function sanitizeUser(user) {
+  if (!user) return null;
+  const { password: _password, ...safeUser } = user;
+  return safeUser;
+}
+
+function generateAccessToken() {
+  return 'sn_' + crypto.randomBytes(24).toString('hex');
+}
+
+function createRateLimiter({ windowMs, max }) {
+  const buckets = new Map();
+  return (req, res, next) => {
+    const now = Date.now();
+    const key = req.ip || req.socket?.remoteAddress || 'unknown';
+    let entry = buckets.get(key);
+    if (!entry || now - entry.start > windowMs) {
+      entry = { count: 1, start: now };
+      buckets.set(key, entry);
+      if (buckets.size > 1000) {
+        for (const [k, v] of buckets.entries()) {
+          if (now - v.start > windowMs) buckets.delete(k);
+        }
+      }
+      return next();
+    }
+    entry.count += 1;
+    if (entry.count > max) {
+      return res.status(429).json({ error: 'Too many requests. Please try again later.' });
+    }
+    return next();
+  };
+}
+
+const authRateLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 30 });
+app.use('/api/auth', authRateLimiter);
 
 // Initialize Database
 const initialData = {
@@ -219,12 +331,19 @@ function readDB() {
   }
 }
 
-// Helper function to write database
+// Helper function to write database atomically
 function writeDB(data) {
+  const tmpFile = `${DB_FILE}.${process.pid}.${Date.now()}.tmp`;
   try {
-    fs.writeFileSync(DB_FILE, JSON.stringify(data, null, 2));
+    fs.writeFileSync(tmpFile, JSON.stringify(data, null, 2), 'utf8');
+    fs.renameSync(tmpFile, DB_FILE);
   } catch (err) {
-    console.error('Error writing db.json:', err);
+    console.error('Error writing db.json:', err.message);
+    try {
+      if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile);
+    } catch (_) {
+      // Ignore cleanup error
+    }
   }
 }
 
@@ -235,11 +354,22 @@ readDB();
 // API ROUTES
 // ----------------------------------------------------
 
+// Health check endpoint (used by CI/CD and uptime monitoring)
+app.get('/api/health', (req, res) => {
+  res.json({
+    status: 'ok',
+    service: 'safenest-backend',
+    uptimeSec: Math.round(process.uptime()),
+    paymentGatewayConfigured: Boolean(razorpay),
+    timestamp: new Date().toISOString()
+  });
+});
+
 // Helper function to analyze role based on email
 function determineRoleFromEmail(email) {
   if (!email) return 'customer';
   const lower = email.trim().toLowerCase();
-  if (lower.includes('admin')) return 'admin';
+  if (!IS_PRODUCTION && lower.includes('admin')) return 'admin';
   if (lower.includes('worker')) return 'worker';
   return 'customer';
 }
@@ -247,14 +377,18 @@ function determineRoleFromEmail(email) {
 // 0. Authentication (Smart Role-Based Authentication by Email)
 app.post('/api/auth/signup', (req, res) => {
   const db = readDB();
-  const { email, password, phone, role } = req.body;
+  const { email, password, phone, role } = req.body || {};
   
   if (!email && !phone) {
     return res.status(400).json({ error: 'Email or phone number is required' });
   }
+  if (IS_PRODUCTION && (!password || String(password).length < 8)) {
+    return res.status(400).json({ error: 'Password must be at least 8 characters' });
+  }
 
-  const normalizedEmail = email ? email.trim().toLowerCase() : '';
-  const detectedRole = role || determineRoleFromEmail(normalizedEmail);
+  const normalizedEmail = email ? String(email).trim().toLowerCase() : '';
+  const requestedRole = role === 'admin' && IS_PRODUCTION ? 'customer' : (role || determineRoleFromEmail(normalizedEmail));
+  const detectedRole = ['customer', 'worker', 'admin'].includes(requestedRole) ? requestedRole : 'customer';
 
   let existing = db.users.find(u => (normalizedEmail && u.email && u.email.toLowerCase() === normalizedEmail) || (phone && u.phone === phone));
   if (existing) {
@@ -266,7 +400,7 @@ app.post('/api/auth/signup', (req, res) => {
     name: normalizedEmail ? normalizedEmail.split('@')[0] : 'New User',
     email: normalizedEmail,
     phone: phone || '',
-    password: password || '1234',
+    password: hashPassword(password || crypto.randomBytes(16).toString('hex')),
     role: detectedRole,
     workerId: detectedRole === 'worker' ? 'w1' : undefined,
     walletBalance: detectedRole === 'admin' ? 10000 : (detectedRole === 'worker' ? 3000 : 2000),
@@ -277,37 +411,40 @@ app.post('/api/auth/signup', (req, res) => {
   writeDB(db);
   
   const userPayload = {
-    ...newUser,
+    ...sanitizeUser(newUser),
     user_metadata: { role: newUser.role, name: newUser.name }
   };
 
   res.json({
     user: userPayload,
-    session: { access_token: 'safenest-token-' + newUser.id, user: userPayload }
+    session: { access_token: generateAccessToken(), user: userPayload }
   });
 });
 
 app.post('/api/auth/login', (req, res) => {
   const db = readDB();
-  const { email, password } = req.body;
+  const { email, password } = req.body || {};
   
   if (!email) {
     return res.status(400).json({ error: 'Email is required' });
   }
 
-  const normalizedEmail = email.trim().toLowerCase();
+  const normalizedEmail = String(email).trim().toLowerCase();
   const detectedRole = determineRoleFromEmail(normalizedEmail);
 
   let user = db.users.find(u => u.email && u.email.toLowerCase() === normalizedEmail);
 
   if (!user) {
-    // Auto-create demo/new user with analyzed role
+    if (IS_PRODUCTION) {
+      return res.status(401).json({ error: 'Invalid email or password' });
+    }
+    // Auto-create demo/new user with analyzed role in non-production environments
     user = {
       id: 'u_' + Date.now(),
       name: normalizedEmail.split('@')[0],
       email: normalizedEmail,
       phone: '',
-      password: password || '1234',
+      password: hashPassword(password || crypto.randomBytes(16).toString('hex')),
       role: detectedRole,
       workerId: detectedRole === 'worker' ? 'w1' : undefined,
       walletBalance: detectedRole === 'admin' ? 10000 : (detectedRole === 'worker' ? 3000 : 2000),
@@ -316,66 +453,71 @@ app.post('/api/auth/login', (req, res) => {
     db.users.push(user);
     writeDB(db);
   } else {
-    // Sync role based on email pattern
-    if (user.role !== detectedRole) {
-      user.role = detectedRole;
-      if (detectedRole === 'worker' && !user.workerId) user.workerId = 'w1';
-      writeDB(db);
+    if (typeof password !== 'string' || !password) {
+      return res.status(401).json({ error: 'Password is required' });
     }
-    // Accept password match or common password 1234
-    if (password && user.password && user.password !== password && password !== '1234') {
-      return res.status(401).json({ error: 'Invalid password. (Use 1234 for demo accounts)' });
+    const check = verifyPassword(password, user.password);
+    if (!check.valid) {
+      return res.status(401).json({ error: 'Invalid credentials' });
+    }
+    if (check.needsMigration) {
+      user.password = hashPassword(password);
+      writeDB(db);
     }
   }
 
   const userPayload = {
-    ...user,
+    ...sanitizeUser(user),
     user_metadata: { role: user.role, name: user.name }
   };
 
   res.json({
     user: userPayload,
-    session: { access_token: 'safenest-token-' + user.id, user: userPayload }
+    session: { access_token: generateAccessToken(), user: userPayload }
   });
 });
 
-// Real-time Dummy OTP Generator for Phone Login
+// OTP Generator for Phone Login (cryptographically secure, expiring)
 const otpStore = {};
+const OTP_TTL_MS = 5 * 60 * 1000;
 
 app.post('/api/auth/otp/request', (req, res) => {
-  const { phone } = req.body;
+  const { phone } = req.body || {};
   if (!phone) return res.status(400).json({ error: 'Phone number required' });
   
-  // Generate a real 6-digit OTP
-  const otp = Math.floor(100000 + Math.random() * 900000).toString();
-  otpStore[phone] = otp;
+  const otp = crypto.randomInt(100000, 1000000).toString();
+  otpStore[phone] = { code: otp, expiresAt: Date.now() + OTP_TTL_MS };
   
-  console.log(`\n[SAFENEST SMS SYSTEM] -> Sent OTP ${otp} to ${phone}\n`);
-  
-  // We send the OTP back in development so the user doesn't actually need an SMS!
-  res.json({ success: true, message: 'OTP sent successfully', devOtp: otp });
+  if (!IS_PRODUCTION) {
+    console.log(`[SAFENEST SMS SYSTEM] OTP generated for ${String(phone).slice(-4).padStart(String(phone).length, '*')}`);
+    return res.json({ success: true, message: 'OTP sent successfully', devOtp: otp });
+  }
+  return res.json({ success: true, message: 'OTP sent successfully' });
 });
 
 app.post('/api/auth/otp/verify', (req, res) => {
   const db = readDB();
-  const { phone, token, role } = req.body;
+  const { phone, token, role } = req.body || {};
+  const record = otpStore[phone];
+  const otpValid = record && record.expiresAt > Date.now() && timingSafeEqualString(record.code, String(token || ''));
+  const devFallback = !IS_PRODUCTION && timingSafeEqualString('123456', String(token || ''));
   
-  if (otpStore[phone] !== token && token !== '123456') { // 123456 is a universal fallback for testing
-    return res.status(401).json({ error: 'Invalid verification code' });
+  if (!otpValid && !devFallback) {
+    return res.status(401).json({ error: 'Invalid or expired verification code' });
   }
   
   delete otpStore[phone];
   
   let user = db.users.find(u => u.phone === phone);
   if (!user) {
-    // Auto-create user if they don't exist (like Supabase does)
+    const safeRole = role === 'worker' ? 'worker' : 'customer';
     user = {
       id: 'u_' + Date.now(),
       name: 'New Phone User',
       email: '',
       phone: phone,
       password: '', 
-      role: role || 'customer',
+      role: safeRole,
       walletBalance: 0,
       emergencyContacts: []
     };
@@ -383,9 +525,10 @@ app.post('/api/auth/otp/verify', (req, res) => {
     writeDB(db);
   }
 
+  const safeUser = sanitizeUser(user);
   res.json({
-    user,
-    session: { access_token: 'fake-jwt-token-' + user.id, user }
+    user: safeUser,
+    session: { access_token: generateAccessToken(), user: safeUser }
   });
 });
 
@@ -485,7 +628,14 @@ app.put('/api/workers/:id', (req, res) => {
   const db = readDB();
   const idx = db.workers.findIndex(w => w.id === req.params.id);
   if (idx !== -1) {
-    db.workers[idx] = { ...db.workers[idx], ...req.body };
+    const allowedFields = ['name', 'category', 'price', 'availability', 'location', 'phone', 'experience', 'languages'];
+    const updates = {};
+    for (const field of allowedFields) {
+      if (Object.prototype.hasOwnProperty.call(req.body || {}, field)) {
+        updates[field] = req.body[field];
+      }
+    }
+    db.workers[idx] = { ...db.workers[idx], ...updates };
     writeDB(db);
     res.json(db.workers[idx]);
   } else {
@@ -498,7 +648,7 @@ app.get('/api/users/:id', (req, res) => {
   const db = readDB();
   const user = db.users.find(u => u.id === req.params.id || u.email === req.params.id);
   if (user) {
-    res.json(user);
+    res.json(sanitizeUser(user));
   } else {
     res.status(404).json({ error: 'User not found' });
   }
@@ -508,8 +658,14 @@ app.post('/api/users/:id/wallet', (req, res) => {
   const db = readDB();
   const userIndex = db.users.findIndex(u => u.id === req.params.id || u.email === req.params.id);
   if (userIndex !== -1) {
-    const amount = parseFloat(req.body.amount);
-    const type = req.body.type || 'Deposit'; // 'Deposit' or 'Withdraw'
+    const amount = parseFloat(req.body?.amount);
+    const type = req.body?.type || 'Deposit'; // 'Deposit' or 'Withdraw'
+    if (!Number.isFinite(amount) || amount <= 0) {
+      return res.status(400).json({ error: 'Amount must be a positive number' });
+    }
+    if (type !== 'Deposit' && type !== 'Withdraw') {
+      return res.status(400).json({ error: "Transaction type must be 'Deposit' or 'Withdraw'" });
+    }
     
     if (type === 'Deposit') {
       db.users[userIndex].walletBalance += amount;
@@ -525,12 +681,12 @@ app.post('/api/users/:id/wallet', (req, res) => {
       userId: db.users[userIndex].id,
       amount: type === 'Deposit' ? amount : -amount,
       type: type,
-      description: req.body.description || 'Wallet transaction',
+      description: req.body?.description || 'Wallet transaction',
       date: new Date().toISOString()
     };
     db.transactions.unshift(transaction);
     writeDB(db);
-    res.json({ user: db.users[userIndex], transaction });
+    res.json({ user: sanitizeUser(db.users[userIndex]), transaction });
   } else {
     res.status(404).json({ error: 'User not found' });
   }
@@ -606,9 +762,9 @@ app.post('/api/bookings', (req, res) => {
     customer.walletBalance -= totalPrice;
   }
 
-  // Generate 2 distinct OTPs for security lifecycle
-  const startOtp = Math.floor(1000 + Math.random() * 9000).toString();
-  const endOtp = Math.floor(1000 + Math.random() * 9000).toString();
+  // Generate 2 distinct cryptographically random OTPs for security lifecycle
+  const startOtp = crypto.randomInt(1000, 10000).toString();
+  const endOtp = crypto.randomInt(1000, 10000).toString();
 
   const newBooking = {
     id: 'b_' + Date.now(),
@@ -679,7 +835,10 @@ app.post('/api/bookings/:id/verify-start-otp', (req, res) => {
   const idx = db.bookings.findIndex(b => b.id === req.params.id);
   if (idx === -1) return res.status(404).json({ error: 'Booking not found' });
   
-  if (db.bookings[idx].startOtp !== otp && otp !== '1234') {
+  const providedOtp = String(otp || '');
+  const validStart = timingSafeEqualString(db.bookings[idx].startOtp || '', providedOtp);
+  const devStartFallback = !IS_PRODUCTION && timingSafeEqualString('1234', providedOtp);
+  if (!validStart && !devStartFallback) {
     return res.status(400).json({ error: 'Invalid Arrival OTP. Please ask customer for the 4-digit start code.' });
   }
 
@@ -697,7 +856,10 @@ app.post('/api/bookings/:id/verify-end-otp', (req, res) => {
   const idx = db.bookings.findIndex(b => b.id === req.params.id);
   if (idx === -1) return res.status(404).json({ error: 'Booking not found' });
   
-  if (db.bookings[idx].endOtp !== otp && otp !== '1234') {
+  const providedOtp = String(otp || '');
+  const validEnd = timingSafeEqualString(db.bookings[idx].endOtp || '', providedOtp);
+  const devEndFallback = !IS_PRODUCTION && timingSafeEqualString('1234', providedOtp);
+  if (!validEnd && !devEndFallback) {
     return res.status(400).json({ error: 'Invalid Completion OTP. Customer must provide completion code after inspecting work.' });
   }
 
@@ -817,7 +979,14 @@ app.put('/api/bookings/:id', (req, res) => {
     const oldStatus = db.bookings[idx].status;
     const newStatus = req.body.status;
 
-    db.bookings[idx] = { ...db.bookings[idx], ...req.body };
+    const allowedFields = ['status', 'date', 'time', 'serviceLocation', 'startVerificationImage', 'review', 'sosTriggered'];
+    const updates = {};
+    for (const field of allowedFields) {
+      if (Object.prototype.hasOwnProperty.call(req.body || {}, field)) {
+        updates[field] = req.body[field];
+      }
+    }
+    db.bookings[idx] = { ...db.bookings[idx], ...updates };
 
     if (req.body.review && typeof req.body.review.rating === 'number') {
       recalculateWorkerRating(db, db.bookings[idx].workerId);
@@ -950,7 +1119,10 @@ app.post('/api/chat/:bookingId', (req, res) => {
 // 4. AI Features: Matching & Support Chat
 app.post('/api/ai/match', (req, res) => {
   const db = readDB();
-  const { category, query } = req.body;
+  const { category, query } = req.body || {};
+  if (!category || typeof category !== 'string') {
+    return res.status(400).json({ error: 'Category is required' });
+  }
   let matches = db.workers.filter(w => w.category.toLowerCase() === category.toLowerCase());
 
   if (query) {
@@ -1097,16 +1269,26 @@ app.post('/api/admin/alerts/:alertId/resolve', (req, res) => {
 
 
 const Razorpay = require('razorpay');
-const crypto = require('crypto');
 
-const razorpay = new Razorpay({
-  key_id: process.env.RAZORPAY_KEY_ID,
-  key_secret: process.env.RAZORPAY_KEY_SECRET,
-});
+const razorpayKeyId = process.env.RAZORPAY_KEY_ID;
+const razorpayKeySecret = process.env.RAZORPAY_KEY_SECRET;
+const razorpay = razorpayKeyId && razorpayKeySecret
+  ? new Razorpay({
+      key_id: razorpayKeyId,
+      key_secret: razorpayKeySecret,
+    })
+  : null;
+
+if (!razorpay) {
+  console.warn('[SAFENEST Backend] Razorpay credentials not configured; payment endpoints will return 503.');
+}
 
 app.post('/api/razorpay/create-order', async (req, res) => {
+  if (!razorpay) {
+    return res.status(503).json({ error: 'Payment gateway is not configured on this server' });
+  }
   try {
-    const amount = parseInt(req.body.amount);
+    const amount = parseInt(req.body?.amount, 10);
     
     // Amount must be >= 100 paise
     if (isNaN(amount) || amount < 100) {
@@ -1114,8 +1296,7 @@ app.post('/api/razorpay/create-order', async (req, res) => {
     }
 
     const options = {
-      amount: amount, // already in paise from frontend, but if it's in INR, we multiply by 100.
-      // Wait, the prompt says amount (paise). I will assume the frontend sends it in paise as per standard.
+      amount: amount,
       currency: "INR",
       receipt: "rcpt_" + Date.now()
     };
@@ -1123,34 +1304,53 @@ app.post('/api/razorpay/create-order', async (req, res) => {
     const order = await razorpay.orders.create(options);
     res.json(order);
   } catch (error) {
-    console.error("Razorpay Create Order Error:", error);
+    console.error("Razorpay Create Order Error:", error.message);
     res.status(500).json({ error: "Error creating order" });
   }
 });
 
 app.post('/api/verify-payment', (req, res) => {
+  if (!razorpayKeySecret) {
+    return res.status(503).json({ error: 'Payment verification is not configured on this server' });
+  }
   try {
-    const { razorpay_order_id, razorpay_payment_id, razorpay_signature } = req.body;
+    const { razorpay_order_id, razorpay_payment_id, razorpay_signature } = req.body || {};
     
     if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
       return res.status(400).json({ error: 'Missing required payment verification fields' });
     }
     
     const text = razorpay_order_id + '|' + razorpay_payment_id;
-    const generated_signature = crypto
-      .createHmac('sha256', process.env.RAZORPAY_KEY_SECRET)
+    const generatedSignature = crypto
+      .createHmac('sha256', razorpayKeySecret)
       .update(text)
       .digest('hex');
+
+    const providedBuf = Buffer.from(String(razorpay_signature), 'utf8');
+    const generatedBuf = Buffer.from(generatedSignature, 'utf8');
+    const signatureValid = providedBuf.length === generatedBuf.length && crypto.timingSafeEqual(providedBuf, generatedBuf);
       
-    if (generated_signature === razorpay_signature) {
+    if (signatureValid) {
       res.json({ success: true, message: 'Payment verified successfully' });
     } else {
       res.status(400).json({ error: 'Invalid signature' });
     }
   } catch (error) {
-    console.error("Razorpay Verify Error:", error);
+    console.error("Razorpay Verify Error:", error.message);
     res.status(500).json({ error: 'Error verifying payment' });
   }
+});
+
+// Global error handler (avoid leaking stack traces to clients)
+app.use((err, req, res, _next) => {
+  if (err && err.message === 'CORS origin not allowed') {
+    return res.status(403).json({ error: 'Origin not allowed by CORS policy' });
+  }
+  if (err && err.type === 'entity.parse.failed') {
+    return res.status(400).json({ error: 'Invalid JSON payload' });
+  }
+  console.error('[SAFENEST Backend] Unhandled error:', err?.message || err);
+  return res.status(500).json({ error: 'Internal server error' });
 });
 
 app.listen(PORT, '0.0.0.0', () => {

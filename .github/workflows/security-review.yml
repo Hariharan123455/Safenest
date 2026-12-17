@@ -9,82 +9,187 @@ on:
 
 permissions:
   contents: read
-  security-events: write
+
+concurrency:
+  group: "security-review-${{ github.ref }}"
+  cancel-in-progress: true
 
 jobs:
-  security-and-performance:
-    name: SAST, Dependency Scan, API & Load Tests
+  secret-scan:
+    name: Secret Scan (Gitleaks)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
+
+      - name: Run Gitleaks Secret Scan
+        uses: gitleaks/gitleaks-action@v3
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  dependency-scan:
+    name: Filesystem Vulnerability Scan (Trivy)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v7
+
+      - name: Run Trivy Filesystem Vulnerability Scan
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: 'fs'
+          scan-ref: '.'
+          scanners: 'vuln'
+          format: 'table'
+          severity: 'CRITICAL,HIGH'
+          exit-code: '1'
+          skip-dirs: 'node_modules,dist,venv,.git'
+
+  sast-scan:
+    name: Static Application Security Testing (Semgrep)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v7
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Install Semgrep
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install semgrep
+
+      - name: Run Semgrep SAST (Node.js)
+        run: |
+          semgrep scan --config p/nodejs --severity ERROR --error \
+            --exclude node_modules --exclude dist --exclude venv \
+            server.js src/
+
+  security-and-performance:
+    name: Dependency Audit, API Checks & Baseline Load Test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v7
 
       - name: Detect Backend Framework
         id: detect
         run: |
           if [ -f "package.json" ] && [ -f "server.js" ]; then
-            echo "framework=nodejs-express" >> $GITHUB_OUTPUT
+            echo "framework=nodejs-express" >> "$GITHUB_OUTPUT"
             echo "Detected Node.js / Express backend"
           else
-            echo "framework=unknown" >> $GITHUB_OUTPUT
+            echo "framework=unknown" >> "$GITHUB_OUTPUT"
+            exit 1
           fi
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          node-version: '20'
+          node-version: '24'
           cache: 'npm'
 
       - name: Install Dependencies
         run: npm ci
 
-      - name: Run Gitleaks Secret Scan
-        uses: gitleaks/gitleaks-action@v2
-        continue-on-error: true
+      - name: Run npm audit (fail on high/critical)
+        run: npm audit --audit-level=high
+
+      - name: Validate Backend Syntax
+        run: node -c server.js
+
+      - name: Start Backend, Run API Checks & Baseline Load Test
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Run Trivy Filesystem Vulnerability Scan
-        uses: aquasecurity/trivy-action@master
-        continue-on-error: true
-        with:
-          scan-type: 'fs'
-          scan-ref: '.'
-          format: 'table'
-          severity: 'CRITICAL,HIGH'
-
-      - name: Run Semgrep SAST
-        uses: returntocorp/semgrep-action@v1
-        continue-on-error: true
-        with:
-          config: p/nodejs
-
-      - name: Run npm audit
-        run: npm audit --audit-level=critical || true
-
-      - name: Start Backend & Run API + Baseline Load Checks
+          PORT: '5001'
+          LOAD_CONCURRENCY: '25'
+          LOAD_DURATION_SEC: '10'
+          P95_THRESHOLD_MS: '500'
+          ERROR_RATE_THRESHOLD: '0.01'
+          REPORT_DIR: 'ci-reports'
         run: |
-          node -c server.js
-          node server.js &
+          mkdir -p ci-reports
+          node server.js > ci-reports/server.log 2>&1 &
           SERVER_PID=$!
-          sleep 2
-          curl -sf http://localhost:5001/api/workers > /dev/null
-          kill $SERVER_PID || true
+          trap 'kill "$SERVER_PID" 2>/dev/null || true; wait "$SERVER_PID" 2>/dev/null || true' EXIT
+
+          READY=0
+          for i in $(seq 1 20); do
+            if ! kill -0 "$SERVER_PID" 2>/dev/null; then
+              echo "Backend process exited unexpectedly:"
+              cat ci-reports/server.log
+              exit 1
+            fi
+            if curl -sf http://127.0.0.1:5001/api/health > /dev/null; then
+              READY=1
+              echo "Backend ready on attempt $i"
+              break
+            fi
+            sleep 1
+          done
+
+          if [ "$READY" -ne 1 ]; then
+            echo "Backend failed readiness check:"
+            cat ci-reports/server.log
+            exit 1
+          fi
+
+          node scripts/ci-api-perf-check.js
+
+      - name: Verify Production-Mode Auth Hardening
+        env:
+          NODE_ENV: 'production'
+          PORT: '5002'
+        run: |
+          mkdir -p ci-reports
+          node server.js > ci-reports/server-prod.log 2>&1 &
+          PROD_PID=$!
+          trap 'kill "$PROD_PID" 2>/dev/null || true; wait "$PROD_PID" 2>/dev/null || true' EXIT
+
+          READY=0
+          for i in $(seq 1 20); do
+            if curl -sf http://127.0.0.1:5002/api/health > /dev/null; then
+              READY=1
+              break
+            fi
+            sleep 1
+          done
+          test "$READY" -eq 1
+
+          LOGIN_STATUS=$(curl -s -o /dev/null -w "%{http_code}" \
+            -X POST http://127.0.0.1:5002/api/auth/login \
+            -H "Content-Type: application/json" \
+            -d '{"email":"nonexistent@example.com","password":"wrong"}')
+          echo "Prod unknown login HTTP status: $LOGIN_STATUS"
+          test "$LOGIN_STATUS" = "401"
+
+          OTP_BODY=$(curl -sS \
+            -X POST http://127.0.0.1:5002/api/auth/otp/request \
+            -H "Content-Type: application/json" \
+            -d '{"phone":"+10000000000"}')
+          echo "$OTP_BODY" | grep -qv "devOtp"
 
       - name: Upload Security & Performance Reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: security-audit-results-${{ github.run_number }}
           retention-days: 30
           path: |
+            ci-reports/
             Vulnerability Test Results/
 
-      - name: Publish Security Summary
+      - name: Publish Security & Performance Summary
         if: always()
         run: |
+          if [ -f "ci-reports/api-and-performance-summary.md" ]; then
+            cat "ci-reports/api-and-performance-summary.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
           if [ -f "Vulnerability Test Results/executive-summary.md" ]; then
+            echo "" >> "$GITHUB_STEP_SUMMARY"
             cat "Vulnerability Test Results/executive-summary.md" >> "$GITHUB_STEP_SUMMARY"
           fi

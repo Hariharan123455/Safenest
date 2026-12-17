@@ -43,3 +43,11 @@ example
 /android
 
 .env
+ci-reports/
+venv/
+__pycache__/
+*.py[cod]
+Test Results/JSON/
+Test Results/Logs/
+Test Results/Screenshots/
+Test Results/Summary/

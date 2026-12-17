@@ -23,12 +23,16 @@ from automation.utils.screenshot import capture_screenshot
 def is_expected_offline_api_error(message: str, base_host: str) -> bool:
     """Distinguish expected localhost:5001 API errors when testing a static Pages build."""
     lower = (message or "").lower()
-    if base_host in ("localhost", "127.0.0.1"):
-        # When running against local static export without backend started, API port 5001 is expected to be offline.
-        return ":5001/" in lower and ("err_connection_refused" in lower or "failed to fetch" in lower)
-    return ("localhost:5001" in lower or "127.0.0.1:5001" in lower) and (
-        "err_connection_refused" in lower or "failed to fetch" in lower or "mixed content" in lower
+    expected_network_fail = (
+        "err_connection_refused" in lower
+        or "failed to fetch" in lower
+        or "failed to load resource" in lower
+        or "mixed content" in lower
+        or "err_failed" in lower
     )
+    if base_host in ("localhost", "127.0.0.1"):
+        return ":5001/" in lower and expected_network_fail
+    return ("localhost:5001" in lower or "127.0.0.1:5001" in lower) and expected_network_fail
 
 
 def clear_client_session(driver):
@@ -198,12 +202,12 @@ def run():
             login_page.wait_loaded()
             login_page.click(LoginPage.CUSTOMER_CHIP)
             login_page.click(LoginPage.SUBMIT_BTN)
-            dash.wait_visible(DashboardPage.BRAND_HEADER)
             dash.wait.until(lambda d: "/login" not in d.current_url)
+            dash.wait_for_dashboard_text("CUSTOMER PORTAL")
             session_raw = driver.execute_script("return window.localStorage.getItem('safenest_auth_session');")
             if not session_raw or "customer@test.com" not in session_raw:
                 raise AssertionError("Customer session was not persisted in localStorage")
-            return f"Logged in as customer and navigated to {driver.current_url}"
+            return f"Logged in as customer and rendered CUSTOMER PORTAL at {driver.current_url}"
 
         def check_worker_login_flow():
             clear_client_session(driver)
@@ -211,12 +215,12 @@ def run():
             login_page.wait_loaded()
             login_page.click(LoginPage.WORKER_CHIP)
             login_page.click(LoginPage.SUBMIT_BTN)
-            dash.wait_visible(DashboardPage.BRAND_HEADER)
             dash.wait.until(lambda d: "/login" not in d.current_url)
+            dash.wait_for_dashboard_text("WORKER PORTAL")
             session_raw = driver.execute_script("return window.localStorage.getItem('safenest_auth_session');")
             if not session_raw or "worker@test.com" not in session_raw:
                 raise AssertionError("Worker session was not persisted in localStorage")
-            return f"Logged in as worker and navigated to {driver.current_url}"
+            return f"Logged in as worker and rendered WORKER PORTAL at {driver.current_url}"
 
         def check_admin_login_flow():
             clear_client_session(driver)
@@ -224,12 +228,12 @@ def run():
             login_page.wait_loaded()
             login_page.click(LoginPage.ADMIN_CHIP)
             login_page.click(LoginPage.SUBMIT_BTN)
-            dash.wait_visible(DashboardPage.BRAND_HEADER)
             dash.wait.until(lambda d: "/login" not in d.current_url)
+            dash.wait_for_dashboard_text("ADMIN / DISPATCH PORTAL")
             session_raw = driver.execute_script("return window.localStorage.getItem('safenest_auth_session');")
             if not session_raw or "admin@test.com" not in session_raw:
                 raise AssertionError("Admin session was not persisted in localStorage")
-            return f"Logged in as admin and navigated to {driver.current_url}"
+            return f"Logged in as admin and rendered ADMIN / DISPATCH PORTAL at {driver.current_url}"
 
         def check_desktop_viewport_no_overflow():
             clear_client_session(driver)
@@ -244,16 +248,18 @@ def run():
             return f"No horizontal overflow at 1440x900 ({metrics})"
 
         def check_mobile_viewport_responsive():
-            driver.set_window_size(390, 844)
-            login_page.open_login()
-            login_page.wait_loaded()
-            metrics = driver.execute_script(
-                "return {scrollWidth: document.documentElement.scrollWidth, innerWidth: window.innerWidth};"
-            )
-            if metrics["scrollWidth"] > metrics["innerWidth"] + 2:
-                raise AssertionError(f"Horizontal overflow at mobile viewport: {metrics}")
-            driver.set_window_size(1440, 900)
-            return f"No horizontal overflow at 390x844 ({metrics})"
+            try:
+                driver.set_window_size(390, 844)
+                login_page.open_login()
+                login_page.wait_loaded()
+                metrics = driver.execute_script(
+                    "return {scrollWidth: document.documentElement.scrollWidth, innerWidth: window.innerWidth};"
+                )
+                if metrics["scrollWidth"] > metrics["innerWidth"] + 2:
+                    raise AssertionError(f"Horizontal overflow at mobile viewport: {metrics}")
+                return f"No horizontal overflow at 390x844 ({metrics})"
+            finally:
+                driver.set_window_size(1440, 900)
 
         def check_no_unexpected_console_errors():
             errors = dash.get_severe_console_errors()

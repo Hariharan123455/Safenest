@@ -1,3 +1,5 @@
+import platform
+from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.support import expected_conditions as EC
 from automation.config.settings import BASE_URL, EXPLICIT_WAIT
@@ -33,7 +35,13 @@ class BasePage:
 
     def type_text(self, locator, text: str):
         el = self.wait_visible(locator)
+        self.driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", el)
+        el.click()
         el.clear()
+        if el.get_attribute("value"):
+            modifier = Keys.COMMAND if platform.system() == "Darwin" else Keys.CONTROL
+            el.send_keys(modifier, "a")
+            el.send_keys(Keys.BACKSPACE)
         el.send_keys(text)
         return el
 
