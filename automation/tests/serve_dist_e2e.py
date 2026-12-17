@@ -50,7 +50,7 @@ def main():
     thread.start()
 
     env = os.environ.copy()
-    env["BASE_URL"] = f"http://127.0.0.1:{port}/Safenest/"
+    env["BASE_URL"] = f"http://localhost:{port}/Safenest/"
     env["ALLOW_LOCAL_BASE_URL"] = "true"
     env.setdefault("HEADLESS", "true")
 

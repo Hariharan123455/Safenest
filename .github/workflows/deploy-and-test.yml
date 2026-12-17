@@ -1,4 +1,4 @@
-name: Deploy to GitHub Pages and Run Live Selenium E2E Tests
+name: SafeNest CI Testing & Excel Report Pipeline
 
 on:
   push:
@@ -11,18 +11,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: "pages-deploy-and-e2e-${{ github.ref }}"
+  group: "safenest-ci-tests-${{ github.ref }}"
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
-env:
-  BASE_URL: https://hariharan123455.github.io/Safenest/
-
 jobs:
-  build:
-    name: Build, Static Analysis & Backend Tests
+  build-and-unit-tests:
+    name: Build Web App, Static Analysis & Backend Tests
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
     steps:
       - name: Stage 1 - Repository Checkout
         uses: actions/checkout@v7
@@ -33,7 +28,7 @@ jobs:
           node-version: '24'
           cache: 'npm'
 
-      - name: Stage 2 - Dependency Installation
+      - name: Stage 2 - Install Node Dependencies
         run: npm ci
 
       - name: Stage 3 - Static Analysis & Backend Test Suite
@@ -42,18 +37,12 @@ jobs:
           npx eslint src/ --max-warnings=50
           node tests/run-suite.js
 
-      - name: Stage 4 - Build Web Application
+      - name: Stage 4 - Build Production Web Bundle
         env:
           EXPO_NO_TELEMETRY: '1'
         run: |
           npx expo export --platform web --output-dir dist
-          touch dist/.nojekyll
           cp dist/index.html dist/404.html
-          mkdir -p dist/reports
-          if [ -f "Test Results/HTML/execution-report.html" ]; then
-            cp "Test Results/HTML/"*.html dist/reports/
-            cp "Test Results/HTML/execution-report.html" dist/reports/index.html
-          fi
           test -f dist/index.html
           grep -q "/Safenest/_expo/" dist/index.html
 
@@ -61,45 +50,13 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: dist-bundle-${{ github.run_number }}
-          retention-days: 1
-          include-hidden-files: true
+          retention-days: 7
           path: ./dist
 
-      - name: Upload Pages Artifact
-        uses: actions/upload-pages-artifact@v5
-        with:
-          path: ./dist
-          include-hidden-files: true
-
-  deploy:
-    name: Stage 5 - Deploy to GitHub Pages
-    needs: build
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+  e2e-and-reporting:
+    name: Full Test Execution (Selenium, Appium Check, 100-VU Load) & Reports
+    needs: build-and-unit-tests
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    outputs:
-      page_url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - name: Configure GitHub Pages
-        uses: actions/configure-pages@v6
-
-      - name: Deploy to GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v5
-
-  e2e-live-tests:
-    name: Stage 6-13 - Run All Suites, Selenium E2E & Generate Reports
-    needs: [build, deploy]
-    if: always() && needs.build.result == 'success' && !cancelled()
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v7
@@ -131,37 +88,18 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r automation/requirements.txt
 
-      - name: Stage 6 & 7 - Wait & Verify Live Deployment
-        if: needs.deploy.result == 'success'
-        env:
-          TARGET_URL: ${{ needs.deploy.outputs.page_url || env.BASE_URL }}
-        run: |
-          echo "Verifying LIVE deployment at $TARGET_URL"
-          STATUS="000"
-          for i in $(seq 1 24); do
-            STATUS=$(curl -sS -L -o /tmp/pages_index.html -w "%{http_code}" "$TARGET_URL" || echo "000")
-            echo "Attempt $i: HTTP $STATUS"
-            if [ "$STATUS" = "200" ] && grep -qi "<html" /tmp/pages_index.html; then
-              break
-            fi
-            sleep 5
-          done
-          test "$STATUS" = "200"
-          grep -qi "<html" /tmp/pages_index.html
-          grep -q "/Safenest/_expo/" /tmp/pages_index.html
-
       - name: Download Built Web Bundle Artifact
         uses: actions/download-artifact@v8
         with:
           name: dist-bundle-${{ github.run_number }}
           path: dist
 
-      - name: Stage 8 - Run Backend Unit, API, Functional, Validation, Security & Perf Tests
+      - name: Start Local Backend & Run Unit, API, Functional, Validation, Security & 100-VU Load Tests
         env:
           PORT: '5001'
           DB_FILE: '/tmp/ci-db.json'
-          LOAD_CONCURRENCY: '25'
-          LOAD_DURATION_SEC: '10'
+          LOAD_CONCURRENCY: '100'
+          LOAD_DURATION_SEC: '60'
           P95_THRESHOLD_MS: '500'
           ERROR_RATE_THRESHOLD: '0.01'
           REPORT_DIR: 'Test Results/JSON'
@@ -174,8 +112,13 @@ jobs:
           trap 'kill "$SERVER_PID" 2>/dev/null || true; wait "$SERVER_PID" 2>/dev/null || true' EXIT
           READY=0
           for i in $(seq 1 20); do
+            if ! kill -0 "$SERVER_PID" 2>/dev/null; then
+              cat "Test Results/Logs/backend-ci.log"
+              exit 1
+            fi
             if curl -sf http://127.0.0.1:5001/api/health > /dev/null; then
               READY=1
+              echo "Backend ready on attempt $i"
               break
             fi
             sleep 1
@@ -184,88 +127,67 @@ jobs:
           node scripts/ci-api-perf-check.js
           node scripts/collect-security-and-deploy-checks.js
 
-      - name: Stage 9 - Check Android Appium Suite Availability
+      - name: Check & Run Android Appium Suite (When Emulator & APK Available)
         env:
           ALLOW_APPIUM_BLOCKED: 'true'
         run: |
           python mobile-automation/appium/tests/run_appium_suite.py
 
-      - name: Stage 10 - Run Selenium E2E Suite (Live Pages)
-        if: needs.deploy.result == 'success'
+      - name: Run Selenium E2E Suite Against Local Web App + Local Backend
         env:
-          BASE_URL: ${{ needs.deploy.outputs.page_url || env.BASE_URL }}
+          PORT: '5001'
+          DB_FILE: '/tmp/ci-e2e-db.json'
           HEADLESS: "true"
           CHROME_BIN: ${{ steps.chrome.outputs.chrome-path }}
           CHROMEDRIVER_PATH: ${{ steps.chrome.outputs.chromedriver-path }}
         run: |
-          python -m automation.tests.run_suite
-
-      - name: Stage 10 (Fallback) - Run Selenium E2E Suite Against Built dist/
-        if: needs.deploy.result != 'success'
-        env:
-          HEADLESS: "true"
-          CHROME_BIN: ${{ steps.chrome.outputs.chrome-path }}
-          CHROMEDRIVER_PATH: ${{ steps.chrome.outputs.chromedriver-path }}
-        run: |
-          echo "Note: GitHub Pages deployment did not run or failed (needs.deploy.result=${{ needs.deploy.result }}). Running Selenium against built dist/ bundle."
+          mkdir -p "Test Results/Logs"
+          cp db.json /tmp/ci-e2e-db.json
+          node server.js > "Test Results/Logs/backend-e2e.log" 2>&1 &
+          SERVER_PID=$!
+          trap 'kill "$SERVER_PID" 2>/dev/null || true; wait "$SERVER_PID" 2>/dev/null || true' EXIT
+          READY=0
+          for i in $(seq 1 20); do
+            if curl -sf http://127.0.0.1:5001/api/health > /dev/null; then
+              READY=1
+              break
+            fi
+            sleep 1
+          done
+          test "$READY" -eq 1
           python automation/tests/serve_dist_e2e.py
 
-      - name: Stage 11 - Generate Excel (12 Sheets) & HTML Reports
-        if: always()
+      - name: Generate Excel (12 Sheets) & HTML Reports
+        if: always() && !cancelled()
         run: |
           python automation/reporting/generate_reports.py
+          test -f "Test Results/Excel/Automation_Test_Report.xlsx"
+          test -f "Test Results/HTML/execution-report.html"
 
-      - name: Stage 12 - Upload Excel, HTML, Screenshots & Logs Artifacts (30 Days)
-        if: always()
+      - name: Upload All Test Results, Screenshots & Logs Artifact
+        if: always() && !cancelled()
         uses: actions/upload-artifact@v7
         with:
-          name: live-e2e-test-results-${{ github.run_number }}
+          name: safenest-test-results-${{ github.run_number }}
           retention-days: 30
           path: |
             Test Results/
 
-      - name: Stage Reports Inside Pages Bundle
-        if: always()
-        run: |
-          mkdir -p dist/reports
-          if [ -f "Test Results/HTML/execution-report.html" ]; then
-            cp "Test Results/HTML/"*.html dist/reports/
-            cp "Test Results/HTML/execution-report.html" dist/reports/index.html
-          fi
-
-      - name: Upload Updated Pages Artifact With Reports
-        if: always() && needs.deploy.result == 'success'
-        uses: actions/upload-pages-artifact@v5
+      - name: Upload Direct Downloadable Excel Report Artifact
+        if: always() && !cancelled()
+        uses: actions/upload-artifact@v7
         with:
-          name: github-pages-reports
-          path: ./dist
-          include-hidden-files: true
+          retention-days: 30
+          archive: false
+          path: Test Results/Excel/Automation_Test_Report.xlsx
 
-      - name: Stage 13 - Publish GitHub Actions Summary
-        if: always()
+      - name: Publish Execution Summary to GitHub Actions
+        if: always() && !cancelled()
         run: |
           if [ -f "Test Results/Summary/summary.md" ]; then
             cat "Test Results/Summary/summary.md" >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "# Live GitHub Pages E2E Execution Summary" >> "$GITHUB_STEP_SUMMARY"
-            echo "Summary file not generated." >> "$GITHUB_STEP_SUMMARY"
           fi
-
-  publish-reports:
-    name: Stage 14 - Publish Latest HTML Reports to GitHub Pages
-    needs: [deploy, e2e-live-tests]
-    if: always() && needs.deploy.result == 'success' && needs.e2e-live-tests.result != 'skipped' && !cancelled()
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.publish.outputs.page_url }}
-    steps:
-      - name: Deploy Site + Reports to GitHub Pages
-        id: publish
-        uses: actions/deploy-pages@v5
-        with:
-          artifact_name: github-pages-reports
+          if [ -f "Test Results/JSON/api-and-performance-summary.md" ]; then
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+            cat "Test Results/JSON/api-and-performance-summary.md" >> "$GITHUB_STEP_SUMMARY"
+          fi

@@ -260,16 +260,16 @@ def build_excel_report(data: dict):
 
     # Sheet 5: UI-UX Results (Excel forbids '/' in sheet titles)
     write_table_sheet(wb, "UI-UX Results", master_headers, category_rows("UI/UX Testing"), status_col_idx=7)
-    # Sheet 6: Functional Results
-    write_table_sheet(wb, "Functional Results", master_headers, category_rows("Functional Testing"), status_col_idx=7)
-    # Sheet 7: Unit Test Results
-    write_table_sheet(wb, "Unit Test Results", master_headers, category_rows("Unit Testing"), status_col_idx=7)
-    # Sheet 8: API Results
-    write_table_sheet(wb, "API Results", master_headers, category_rows("API Testing"), status_col_idx=7)
-    # Sheet 9: Validation Results
-    write_table_sheet(wb, "Validation Results", master_headers, category_rows("Validation Testing"), status_col_idx=7)
+    # Sheet 6: Functional Testing
+    write_table_sheet(wb, "Functional Testing", master_headers, category_rows("Functional Testing"), status_col_idx=7)
+    # Sheet 7: Unit Testing
+    write_table_sheet(wb, "Unit Testing", master_headers, category_rows("Unit Testing"), status_col_idx=7)
+    # Sheet 8: API Testing
+    write_table_sheet(wb, "API Testing", master_headers, category_rows("API Testing"), status_col_idx=7)
+    # Sheet 9: Validation Testing
+    write_table_sheet(wb, "Validation Testing", master_headers, category_rows("Validation Testing"), status_col_idx=7)
 
-    # Sheet 10: Performance Results
+    # Sheet 10: Performance Testing
     perf_summary = data["perf"].get("performance", {})
     lat = perf_summary.get("latencyMs", {})
     perf_table = []
@@ -287,10 +287,10 @@ def build_excel_report(data: dict):
             lat.get("avg", 0),
             f"Target={perf_summary.get('baseOrigin')} | Total Requests={perf_summary.get('totalRequests')} | RPS={perf_summary.get('rps')}",
         ])
-    write_table_sheet(wb, "Performance Results", master_headers, perf_table, status_col_idx=7)
+    write_table_sheet(wb, "Performance Testing", master_headers, perf_table, status_col_idx=7)
 
-    # Sheet 11: Security Results
-    write_table_sheet(wb, "Security Results", master_headers, category_rows("Security Testing"), status_col_idx=7)
+    # Sheet 11: Security Testing
+    write_table_sheet(wb, "Security Testing", master_headers, category_rows("Security Testing"), status_col_idx=7)
 
     # Sheet 12: Deployment Readiness
     write_table_sheet(wb, "Deployment Readiness", master_headers, category_rows("Deployment Readiness"), status_col_idx=7)
@@ -351,12 +351,12 @@ def build_excel_report(data: dict):
         ("Selenium Results", "Selenium Results", "F"),
         ("Appium Results", "Appium Results", "G"),
         ("UI-UX Results", "UI-UX Results", "G"),
-        ("Functional Results", "Functional Results", "G"),
-        ("Unit Test Results", "Unit Test Results", "G"),
-        ("API Results", "API Results", "G"),
-        ("Validation Results", "Validation Results", "G"),
-        ("Performance Results", "Performance Results", "G"),
-        ("Security Results", "Security Results", "G"),
+        ("Functional Testing", "Functional Testing", "G"),
+        ("Unit Testing", "Unit Testing", "G"),
+        ("API Testing", "API Testing", "G"),
+        ("Validation Testing", "Validation Testing", "G"),
+        ("Performance Testing", "Performance Testing", "G"),
+        ("Security Testing", "Security Testing", "G"),
         ("Deployment Readiness", "Deployment Readiness", "G"),
     ]
     for offset, (label, sheet_name, status_col) in enumerate(categories, start=9):
@@ -389,10 +389,8 @@ def build_excel_report(data: dict):
         if appium_env.get("ready")
         else "Android Appium Blocked: " + "; ".join(appium_env.get("reasons", ["Unavailable"]))
     )
-    deploy_pages = next((c for c in data["deploy"].get("checks", []) if c.get("test_id") == "DEP_007"), {})
-    pages_note = f"GitHub Pages Status: {deploy_pages.get('actual_result', 'Unknown')}"
     dash.cell(row=note_row + 1, column=1, value=appium_note).font = BODY_FONT
-    dash.cell(row=note_row + 2, column=1, value=pages_note).font = BODY_FONT
+    dash.cell(row=note_row + 2, column=1, value="Execution Mode: Local Expo Web Dist + Express Backend (GitHub Pages deployment disabled)").font = BODY_FONT
 
     for col_idx, width in enumerate([30, 14, 14, 14, 14, 14, 24], start=1):
         dash.column_dimensions[get_column_letter(col_idx)].width = width

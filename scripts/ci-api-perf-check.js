@@ -5,11 +5,12 @@ const path = require('path');
 const { performance } = require('perf_hooks');
 
 const BASE_ORIGIN = (process.env.API_ORIGIN || 'http://127.0.0.1:5001').replace(/\/$/, '');
-const CONCURRENCY = Math.max(1, parseInt(process.env.LOAD_CONCURRENCY || '25', 10));
-const DURATION_SEC = Math.max(3, parseInt(process.env.LOAD_DURATION_SEC || '10', 10));
+const CONCURRENCY = Math.max(1, parseInt(process.env.LOAD_CONCURRENCY || '100', 10));
+const DURATION_SEC = Math.max(3, parseInt(process.env.LOAD_DURATION_SEC || '60', 10));
 const P95_THRESHOLD_MS = parseFloat(process.env.P95_THRESHOLD_MS || '500');
 const ERROR_RATE_THRESHOLD = parseFloat(process.env.ERROR_RATE_THRESHOLD || '0.01');
 const REPORT_DIR = path.resolve(process.env.REPORT_DIR || 'ci-reports');
+const HTTP_AGENT = new http.Agent({ keepAlive: true, maxSockets: Math.max(256, CONCURRENCY * 2) });
 
 function requestJson(method, pathname, body) {
   return new Promise((resolve, reject) => {
@@ -21,6 +22,7 @@ function requestJson(method, pathname, body) {
         port: url.port,
         path: url.pathname + url.search,
         method,
+        agent: HTTP_AGENT,
         headers: payload
           ? {
               'Content-Type': 'application/json',
@@ -187,6 +189,7 @@ async function runBaselineLoadTest() {
   }
 
   await Promise.all(Array.from({ length: CONCURRENCY }, (_, i) => worker(i)));
+  HTTP_AGENT.destroy();
 
   const elapsedSec = Math.max(0.001, (performance.now() - startWall) / 1000);
   latencies.sort((a, b) => a - b);

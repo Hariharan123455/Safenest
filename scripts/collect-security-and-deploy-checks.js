@@ -1,7 +1,6 @@
 const fs = require('fs');
 const path = require('path');
-const https = require('https');
-const { execSync, spawnSync } = require('child_process');
+const { spawnSync } = require('child_process');
 
 const ROOT = path.resolve(__dirname, '..');
 const OUT_DIR = path.join(ROOT, 'Test Results/JSON');
@@ -19,34 +18,6 @@ function runCmd(cmd, args, opts = {}) {
     stdout: res.stdout || '',
     stderr: res.stderr || '',
   };
-}
-
-function fetchJson(url) {
-  return new Promise((resolve) => {
-    const req = https.get(
-      url,
-      {
-        headers: { 'User-Agent': 'SafeNest-CI-Verifier' },
-        timeout: 5000,
-      },
-      (res) => {
-        let body = '';
-        res.on('data', (c) => (body += c));
-        res.on('end', () => {
-          try {
-            resolve({ status: res.statusCode, json: JSON.parse(body) });
-          } catch (_) {
-            resolve({ status: res.statusCode, json: null });
-          }
-        });
-      }
-    );
-    req.on('timeout', () => {
-      req.destroy();
-      resolve({ status: 0, json: null, error: 'timeout' });
-    });
-    req.on('error', (err) => resolve({ status: 0, json: null, error: err.message }));
-  });
 }
 
 async function collectSecurityResults() {
@@ -201,7 +172,6 @@ async function collectDeploymentReadiness() {
 
   // 3. Expo Web production build artifacts
   const distIndex = path.join(ROOT, 'dist/index.html');
-  const distNojekyll = path.join(ROOT, 'dist/.nojekyll');
   const dist404 = path.join(ROOT, 'dist/404.html');
   const hasDistIndex = fs.existsSync(distIndex);
   const indexHtml = hasDistIndex ? fs.readFileSync(distIndex, 'utf8') : '';
@@ -220,14 +190,11 @@ async function collectDeploymentReadiness() {
 
   checks.push({
     test_id: 'DEP_004',
-    area: 'GitHub Pages SPA',
-    check_name: 'dist/.nojekyll and dist/404.html SPA fallback generated',
+    area: 'Web SPA Fallback',
+    check_name: 'dist/404.html SPA fallback generated',
     priority: 'High',
-    status: fs.existsSync(distNojekyll) && fs.existsSync(dist404) ? 'Passed' : 'Failed',
-    actual_result:
-      fs.existsSync(distNojekyll) && fs.existsSync(dist404)
-        ? 'Both .nojekyll and 404.html present in dist/'
-        : 'Missing .nojekyll or 404.html in dist/',
+    status: fs.existsSync(dist404) ? 'Passed' : 'Failed',
+    actual_result: fs.existsSync(dist404) ? '404.html present in dist/' : 'Missing 404.html in dist/',
   });
 
   // 4. Workflow YAML validation
@@ -280,44 +247,25 @@ async function collectDeploymentReadiness() {
     actual_result: pyCheck.code === 0 ? 'All automation Python files compiled cleanly' : pyCheck.stderr.trim(),
   });
 
-  // 6. Live GitHub Pages repository setting check (unless skipped offline)
-  if (process.env.SKIP_GITHUB_API_CHECK === 'true') {
-    checks.push({
-      test_id: 'DEP_007',
-      area: 'GitHub Pages Remote',
-      check_name: 'GitHub Pages enabled with GitHub Actions source',
-      priority: 'Critical',
-      status: 'Skipped',
-      actual_result: 'Skipped: SKIP_GITHUB_API_CHECK=true',
-    });
-  } else {
-    const repoResp = await fetchJson('https://api.github.com/repos/Hariharan123455/Safenest');
-    const pagesResp = await fetchJson('https://api.github.com/repos/Hariharan123455/Safenest/pages');
-    if (repoResp.status === 200 && repoResp.json) {
-      const hasPages = Boolean(repoResp.json.has_pages);
-      const buildType = pagesResp.json?.build_type || 'none';
-      checks.push({
-        test_id: 'DEP_007',
-        area: 'GitHub Pages Remote',
-        check_name: 'GitHub Pages enabled on Hariharan123455/Safenest',
-        priority: 'Critical',
-        status: hasPages && pagesResp.status === 200 ? 'Passed' : 'Blocked',
-        actual_result:
-          hasPages && pagesResp.status === 200
-            ? `Enabled (build_type=${buildType}, url=${pagesResp.json?.html_url || ''})`
-            : 'Blocked: GitHub Pages not enabled in Repository Settings -> Pages -> Source: GitHub Actions (has_pages=false, HTTP 404)',
-      });
-    } else {
-      checks.push({
-        test_id: 'DEP_007',
-        area: 'GitHub Pages Remote',
-        check_name: 'GitHub Pages enabled on Hariharan123455/Safenest',
-        priority: 'Critical',
-        status: 'Blocked',
-        actual_result: `Blocked: Could not query GitHub API (${repoResp.error || 'HTTP ' + repoResp.status})`,
-      });
-    }
-  }
+  // 6. Verify reporting & mobile automation entrypoints exist
+  const requiredArtifacts = [
+    'automation/reporting/generate_reports.py',
+    'automation/tests/serve_dist_e2e.py',
+    'mobile-automation/appium/tests/run_appium_suite.py',
+    'tests/run-suite.js',
+  ];
+  const missingArtifacts = requiredArtifacts.filter((rel) => !fs.existsSync(path.join(ROOT, rel)));
+  checks.push({
+    test_id: 'DEP_007',
+    area: 'Automation Suites',
+    check_name: 'All Web, Mobile, Backend & Reporting scripts present',
+    priority: 'Critical',
+    status: missingArtifacts.length === 0 ? 'Passed' : 'Failed',
+    actual_result:
+      missingArtifacts.length === 0
+        ? `Verified ${requiredArtifacts.length} core automation/reporting scripts`
+        : `Missing: ${missingArtifacts.join(', ')}`,
+  });
 
   fs.writeFileSync(
     path.join(OUT_DIR, 'deployment-readiness.json'),

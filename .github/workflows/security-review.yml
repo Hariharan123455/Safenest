@@ -108,8 +108,8 @@ jobs:
       - name: Start Backend, Run API Checks & Baseline Load Test
         env:
           PORT: '5001'
-          LOAD_CONCURRENCY: '25'
-          LOAD_DURATION_SEC: '10'
+          LOAD_CONCURRENCY: '100'
+          LOAD_DURATION_SEC: '60'
           P95_THRESHOLD_MS: '500'
           ERROR_RATE_THRESHOLD: '0.01'
           REPORT_DIR: 'ci-reports'
