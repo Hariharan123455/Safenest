@@ -3,8 +3,8 @@ import { createClient } from '@supabase/supabase-js';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 
-const supabaseUrl = 'https://pznlctelpstfuionkyjm.supabase.co';
-const supabaseAnonKey = 'sb_publishable_ZGh_Umadh4t90J6u_Yr-Hg_6p-osztI';
+const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL || 'https://pznlctelpstfuionkyjm.supabase.co';
+const supabaseAnonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY || 'sb_publishable_ZGh_Umadh4t90J6u_Yr-Hg_6p-osztI';
 
 const customStorage = {
   getItem: (key) => {

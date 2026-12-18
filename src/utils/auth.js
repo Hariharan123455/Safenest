@@ -137,3 +137,13 @@ export const customAuth = {
     return { data: { session } };
   }
 };
+
+export async function authFetch(url, options = {}) {
+  const session = await getLocalSession();
+  const token = session?.access_token;
+  const headers = { ...(options.headers || {}) };
+  if (token && !headers.Authorization && !headers.authorization) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  return fetch(url, { ...options, headers });
+}

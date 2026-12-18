@@ -17,7 +17,7 @@ import { useRouter } from 'expo-router';
 import { WebView } from 'react-native-webview';
 import { Colors } from '@/constants/theme';
 import { API_BASE_URL } from '@/constants/api';
-import { customAuth } from '@/utils/auth';
+import { customAuth, authFetch } from '@/utils/auth';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 export default function WalletScreen() {
@@ -37,12 +37,17 @@ export default function WalletScreen() {
 
   const fetchWalletData = async (uid = activeUserId) => {
     try {
-      const uRes = await fetch(`${API_BASE_URL}/users/${uid}`);
+      const { data: sessionData } = await customAuth.getSession();
+      if (!sessionData?.session?.access_token) {
+        setLoading(false);
+        return;
+      }
+      const uRes = await authFetch(`${API_BASE_URL}/users/${uid}`);
       if (uRes.ok) {
         const uData = await uRes.json();
         setUserProfile(uData);
 
-        const tRes = await fetch(`${API_BASE_URL}/users/${uData.id || uid}/transactions`);
+        const tRes = await authFetch(`${API_BASE_URL}/users/${uData.id || uid}/transactions`);
         const tData = await tRes.json();
         setTransactions(tData);
       } else {
@@ -65,7 +70,11 @@ export default function WalletScreen() {
   useEffect(() => {
     const init = async () => {
       const { data } = await customAuth.getSession();
-      const uid = data?.session?.user?.id || 'u_customer';
+      const uid = data?.session?.user?.id;
+      if (!uid || !data?.session?.access_token) {
+        setLoading(false);
+        return;
+      }
       setActiveUserId(uid);
       await fetchWalletData(uid);
     };
@@ -87,7 +96,7 @@ export default function WalletScreen() {
         await finalizeDeposit('Wallet Top-up (Instant Web Checkout)');
         return;
       }
-      const res = await fetch(`${API_BASE_URL}/razorpay/create-order`, {
+      const res = await authFetch(`${API_BASE_URL}/razorpay/create-order`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ amount: amount * 100 }) // Send in paise
@@ -113,7 +122,7 @@ export default function WalletScreen() {
     }
     setWithdrawLoading(true);
     try {
-      const response = await fetch(`${API_BASE_URL}/users/${userProfile?.id || activeUserId}/wallet`, {
+      const response = await authFetch(`${API_BASE_URL}/users/${userProfile?.id || activeUserId}/wallet`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -140,7 +149,7 @@ const finalizeDeposit = async (desc = 'Wallet Top-up (Razorpay)') => {
     const amount = parseFloat(topupAmount);
     const uid = userProfile?.id || activeUserId;
     try {
-      const response = await fetch(`${API_BASE_URL}/users/${uid}/wallet`, {
+      const response = await authFetch(`${API_BASE_URL}/users/${uid}/wallet`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -188,7 +197,7 @@ const finalizeDeposit = async (desc = 'Wallet Top-up (Razorpay)') => {
       const data = JSON.parse(event.nativeEvent.data);
       if (data.event === 'SUCCESS') {
         // Verify signature with backend
-        const res = await fetch(`${API_BASE_URL}/verify-payment`, {
+        const res = await authFetch(`${API_BASE_URL}/verify-payment`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -197,12 +206,16 @@ const finalizeDeposit = async (desc = 'Wallet Top-up (Razorpay)') => {
             razorpay_signature: data.signature
           })
         });
-        
+
+        const resData = await res.json();
         if (res.ok) {
           setRazorpayModalVisible(false);
-          finalizeDeposit();
+          if (resData.user) setUserProfile(resData.user);
+          if (resData.transaction) setTransactions(prev => [resData.transaction, ...prev]);
+          setTopupAmount('');
+          Alert.alert('Payment Success', resData.message || 'Verified Razorpay deposit credited.');
         } else {
-          throw new Error('Payment signature verification failed.');
+          throw new Error(resData.error || 'Payment signature verification failed.');
         }
       } else if (data.event === 'FAILED') {
         setRazorpayModalVisible(false);

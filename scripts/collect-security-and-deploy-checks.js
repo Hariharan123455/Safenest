@@ -114,16 +114,17 @@ async function collectSecurityResults() {
         : `Found pattern in: ${unsafeHits.join(', ')}`,
   });
 
-  // 5. Legacy helper script note check (transparently report if inject_rzp.js still exists in repo)
-  const injectExists = fs.existsSync(path.join(ROOT, 'inject_rzp.js'));
+  // 5. Helper script hygiene check
+  const injectPath = path.join(ROOT, 'inject_rzp.js');
+  const injectHasSecret = fs.existsSync(injectPath) && secretRegex.test(fs.readFileSync(injectPath, 'utf8'));
   checks.push({
     test_id: 'SEC_HYG_003',
     module: 'Legacy Scripts',
-    test_name: 'No hardcoded Razorpay test secret in legacy utility scripts',
-    priority: 'Low',
-    status: injectExists ? 'Skipped' : 'Passed',
-    actual_result: injectExists
-      ? 'Skipped/Warning: Legacy unexecuted script inject_rzp.js from initial commit contains test Razorpay key_id/key_secret'
+    test_name: 'No hardcoded Razorpay test secret in utility scripts',
+    priority: 'Medium',
+    status: injectHasSecret ? 'Failed' : 'Passed',
+    actual_result: injectHasSecret
+      ? 'Hardcoded Razorpay credential pattern found in inject_rzp.js'
       : 'No hardcoded Razorpay credentials in helper scripts',
   });
 
@@ -170,22 +171,22 @@ async function collectDeploymentReadiness() {
     actual_result: lint.code === 0 ? '0 ESLint errors (<=50 warnings threshold)' : (lint.stdout || lint.stderr).slice(0, 300),
   });
 
-  // 3. Expo Web production build artifacts
+  // 3. Expo Web production build artifacts (root Vercel serving)
   const distIndex = path.join(ROOT, 'dist/index.html');
   const dist404 = path.join(ROOT, 'dist/404.html');
   const hasDistIndex = fs.existsSync(distIndex);
   const indexHtml = hasDistIndex ? fs.readFileSync(distIndex, 'utf8') : '';
-  const hasSubpath = indexHtml.includes('/Safenest/_expo/');
+  const hasRootAssets = indexHtml.includes('/_expo/');
   checks.push({
     test_id: 'DEP_003',
     area: 'Web Bundle',
-    check_name: 'dist/index.html exists with /Safenest/_expo/ asset paths',
+    check_name: 'dist/index.html exists with root /_expo/ asset paths & vercel.json config',
     priority: 'Critical',
-    status: hasDistIndex && hasSubpath ? 'Passed' : 'Failed',
+    status: hasDistIndex && hasRootAssets && fs.existsSync(path.join(ROOT, 'vercel.json')) ? 'Passed' : 'Failed',
     actual_result:
-      hasDistIndex && hasSubpath
-        ? 'dist/index.html verified with /Safenest/_expo/ subpath assets'
-        : 'Missing dist/index.html or /Safenest/ subpath prefix',
+      hasDistIndex && hasRootAssets
+        ? 'dist/index.html verified with root /_expo/ assets and vercel.json present'
+        : 'Missing dist/index.html or /_expo/ asset paths',
   });
 
   checks.push({

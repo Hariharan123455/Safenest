@@ -2,7 +2,7 @@ import React from 'react';
 import { StyleSheet, View, Platform, ActivityIndicator } from 'react-native';
 import { WebView } from 'react-native-webview';
 
-const MAPTILER_KEY = 'G1tr9ou80gUiW8x9QHDj';
+const MAPTILER_KEY = process.env.EXPO_PUBLIC_MAPTILER_KEY || 'G1tr9ou80gUiW8x9QHDj';
 
 export default function MapTilerView({
   customerLocation = { latitude: 12.9716, longitude: 77.5946, label: 'Your Home' },

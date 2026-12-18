@@ -18,7 +18,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { Colors } from '@/constants/theme';
 import { API_BASE_URL } from '@/constants/api';
-import { customAuth } from '@/utils/auth';
+import { customAuth, authFetch } from '@/utils/auth';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createAudioPlayer, setAudioModeAsync } from 'expo-audio';
 import MapTilerView from '@/components/MapTilerView';
@@ -58,7 +58,7 @@ export default function BookingDetailScreen() {
 
   const fetchBooking = async () => {
     try {
-      const response = await fetch(`${API_BASE_URL}/bookings`);
+      const response = await authFetch(`${API_BASE_URL}/bookings`);
       if (response.ok) {
         const bookingsList = await response.json();
         const found = bookingsList.find(b => b.id === id);
@@ -88,8 +88,8 @@ export default function BookingDetailScreen() {
   const pollData = async () => {
     try {
       const [chatRes, bookingRes] = await Promise.all([
-        fetch(`${API_BASE_URL}/chat/${id}`),
-        fetch(`${API_BASE_URL}/bookings`)
+        authFetch(`${API_BASE_URL}/chat/${id}`),
+        authFetch(`${API_BASE_URL}/bookings`)
       ]);
       if (chatRes.ok) {
         const msgs = await chatRes.json();
@@ -116,24 +116,29 @@ export default function BookingDetailScreen() {
 
   useEffect(() => {
     let active = true;
+    let interval = null;
     customAuth.getSession().then(({ data }) => {
-      if (active && data?.session?.user) {
+      if (!active) return;
+      if (!data?.session?.access_token) {
+        setLoading(false);
+        return;
+      }
+      if (data?.session?.user) {
         setCurrentUser(data.session.user);
         setUserRole(data.session.user.role || data.session.user.user_metadata?.role || 'customer');
       }
-    });
-    Promise.resolve().then(() => {
-      if (active) {
+      if (id) {
         fetchBooking();
+        interval = setInterval(() => {
+          pollData();
+        }, 4000);
+      } else {
+        setLoading(false);
       }
     });
-    // Poll booking & chat every 4 seconds
-    const interval = setInterval(() => {
-      pollData();
-    }, 4000);
     return () => {
       active = false;
-      clearInterval(interval);
+      if (interval) clearInterval(interval);
     };
   }, [id]);
 
@@ -173,7 +178,7 @@ export default function BookingDetailScreen() {
     setChatMessages(prev => [...prev, newMsg]);
 
     try {
-      const response = await fetch(`${API_BASE_URL}/chat/${id}`, {
+      const response = await authFetch(`${API_BASE_URL}/chat/${id}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(newMsg)
@@ -225,7 +230,7 @@ export default function BookingDetailScreen() {
           onPress: async () => {
             playSiren();
             try {
-              const res = await fetch(`${API_BASE_URL}/bookings/${id}/sos`, {
+              const res = await authFetch(`${API_BASE_URL}/bookings/${id}/sos`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
@@ -284,7 +289,7 @@ export default function BookingDetailScreen() {
 
   const submitRating = async () => {
     try {
-      const res = await fetch(`${API_BASE_URL}/bookings/${id}/review`, {
+      const res = await authFetch(`${API_BASE_URL}/bookings/${id}/review`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ rating: ratingVal, comment: commentText })
@@ -314,7 +319,7 @@ export default function BookingDetailScreen() {
   const submitIncidentReport = async () => {
     if (!incidentText.trim()) return;
     try {
-      const res = await fetch(`${API_BASE_URL}/incidents`, {
+      const res = await authFetch(`${API_BASE_URL}/incidents`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

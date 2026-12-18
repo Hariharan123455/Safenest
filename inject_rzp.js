@@ -8,8 +8,8 @@ let serverContent = fs.readFileSync(serverFile, 'utf8');
 const rzpSetup = `
 const Razorpay = require('razorpay');
 const razorpay = new Razorpay({
-  key_id: 'rzp_test_Sx9aZBCHOCny9h',
-  key_secret: 'qUBUxc8kRMtHHr0UDJ9gXdqD',
+  key_id: process.env.RAZORPAY_KEY_ID || '',
+  key_secret: process.env.RAZORPAY_KEY_SECRET || '',
 });
 
 app.post('/api/razorpay/create-order', async (req, res) => {
@@ -29,7 +29,7 @@ app.post('/api/razorpay/create-order', async (req, res) => {
 });
 `;
 
-if (!serverContent.includes("rzp_test_Sx9aZBCHOCny9h")) {
+if (!serverContent.includes("razorpay/create-order")) {
   serverContent = serverContent.replace(
     /app\.listen\(PORT, '0\.0\.0\.0'/,
     `${rzpSetup}\napp.listen(PORT, '0.0.0.0'`
@@ -160,7 +160,7 @@ if (!walletContent.includes("import { WebView }")) {
         <script>
           setTimeout(() => {
             var options = {
-              "key": "rzp_test_Sx9aZBCHOCny9h",
+              "key": "${process.env.EXPO_PUBLIC_RAZORPAY_KEY_ID || ''}",
               "amount": "\${parseFloat(topupAmount) * 100}", 
               "currency": "INR",
               "name": "SAFENEST",

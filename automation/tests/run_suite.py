@@ -425,6 +425,108 @@ def run():
                     raise AssertionError(f"Overflow on /{route}: {metrics}")
             return "All exported routes rendered cleanly with zero overflow"
 
+        def check_e2e_booking_escrow_workflow():
+            clear_client_session(driver)
+            login_page.open_login()
+            login_page.wait_loaded()
+            login_page.click(LoginPage.CUSTOMER_CHIP)
+            login_page.click(LoginPage.SUBMIT_BTN)
+            dash.wait.until(lambda d: "/login" not in d.current_url)
+            dash.wait_for_dashboard_text("CUSTOMER PORTAL")
+            dash.click(DashboardPage.TAB_HOME)
+            dash.wait_for_dashboard_text("Verified Professionals")
+
+            book_btns = dash.driver.find_elements(By.XPATH, "//div[@dir='auto' and normalize-space(.)='Book Service']")
+            if not book_btns:
+                raise AssertionError("No 'Book Service' action button found on Customer Home")
+            book_btns[0].click()
+            dash.wait_for_dashboard_text("Book Verified Pro")
+
+            price_el = dash.wait_visible(
+                (By.XPATH, "//div[@dir='auto' and normalize-space(.)='Estimated Total']/following-sibling::div[@dir='auto'][1]")
+            )
+            initial_price = price_el.text
+            plus_btn = dash.wait_visible(
+                (By.XPATH, "//div[@dir='auto' and contains(normalize-space(.), 'hours')]/following-sibling::*[@tabindex='0'][1]")
+            )
+            plus_btn.click()
+            dash.wait.until(
+                lambda d: d.find_element(
+                    By.XPATH,
+                    "//div[@dir='auto' and normalize-space(.)='Estimated Total']/following-sibling::div[@dir='auto'][1]",
+                ).text != initial_price
+            )
+            updated_price = dash.driver.find_element(
+                By.XPATH,
+                "//div[@dir='auto' and normalize-space(.)='Estimated Total']/following-sibling::div[@dir='auto'][1]",
+            ).text
+
+            body_txt = (dash.driver.find_element(By.TAG_NAME, "body").text or "")
+            if "Live SafeNest API Backend Connected" in body_txt:
+                confirm_btn = dash.wait_visible((By.XPATH, "//div[@dir='auto' and normalize-space(.)='Confirm & Book Helper']"))
+                confirm_btn.click()
+                dash.wait_for_dashboard_text("ARRIVAL OTP (OTP 1)")
+                return f"Created live escrow booking ({initial_price} -> {updated_price}) and rendered Arrival OTP on Bookings tab"
+
+            close_btn = dash.wait_visible(
+                (By.XPATH, "//div[@dir='auto' and normalize-space(.)='Book Verified Pro']/following-sibling::*[@tabindex='0'][1]")
+            )
+            close_btn.click()
+            return f"Verified offline booking modal dynamic escrow pricing ({initial_price} -> {updated_price})"
+
+        def check_browser_session_rbac_security():
+            import urllib.request
+            import urllib.error
+
+            session_raw = driver.execute_script("return window.localStorage.getItem('safenest_auth_session');")
+            if not session_raw:
+                clear_client_session(driver)
+                login_page.open_login()
+                login_page.wait_loaded()
+                login_page.click(LoginPage.CUSTOMER_CHIP)
+                login_page.click(LoginPage.SUBMIT_BTN)
+                dash.wait.until(lambda d: "/login" not in d.current_url)
+                dash.wait_for_dashboard_text("CUSTOMER PORTAL")
+                session_raw = driver.execute_script("return window.localStorage.getItem('safenest_auth_session');")
+
+            session = json.loads(session_raw)
+            if "password" in session or "password" in (session.get("user") or {}):
+                raise AssertionError("Sensitive password field found inside browser localStorage session")
+
+            page_source = driver.page_source
+            for forbidden in ("rzp_test_", "rzp_live_", "sb_secret_", "PRIVATE KEY"):
+                if forbidden in page_source:
+                    raise AssertionError(f"Secret token pattern '{forbidden}' exposed in DOM")
+
+            token = session.get("access_token", "")
+            body_txt = (driver.find_element(By.TAG_NAME, "body").text or "")
+            if "Live SafeNest API Backend Connected" in body_txt and token:
+                if len(token.split(".")) != 3:
+                    raise AssertionError("Expected signed HS256 JWT (3 segments) in access_token")
+                api_base = "http://127.0.0.1:5055" if "localhost" in BASE_URL else f"http://{base_host}:5001"
+                try:
+                    # Prefer resolving actual health port used by the page from window performance entries
+                    perf_api = driver.execute_script(
+                        "const e = performance.getEntriesByType('resource').find(x => x.name.includes('/api/health')); return e ? e.name.split('/api/')[0] : '';"
+                    )
+                    if perf_api:
+                        api_base = perf_api
+                except Exception:
+                    pass
+                req = urllib.request.Request(
+                    f"{api_base}/api/admin/stats",
+                    headers={"Authorization": f"Bearer {token}"},
+                )
+                try:
+                    urllib.request.urlopen(req, timeout=5)
+                    raise AssertionError("Customer Bearer token unexpectedly allowed /api/admin/stats")
+                except urllib.error.HTTPError as err:
+                    if err.code != 403:
+                        raise AssertionError(f"Expected 403 Forbidden for customer token on /api/admin/stats, got {err.code}")
+                return "Session omits password/secrets, holds HS256 JWT, and server enforced 403 Forbidden for Customer on Admin route"
+
+            return "Verified browser session omits password and DOM exposes zero secret keys"
+
         def check_no_unexpected_console_errors():
             errors = dash.get_severe_console_errors()
             offline_api = []
@@ -472,6 +574,8 @@ def run():
         run_check(results, driver, logger, "E2E_028", "AI Assistant", "NestAI safety score toggles & prompt reply", "High", check_ai_assistant_chat_and_score, "Functional Testing")
         run_check(results, driver, logger, "E2E_029", "Wallet", "Wallet quick-select +₹500 button", "High", check_wallet_quick_select_amounts, "Functional Testing")
         run_check(results, driver, logger, "E2E_030", "Responsive Design", "All exported routes render cleanly on desktop", "High", check_all_exported_routes_desktop_layout, "UI/UX Testing")
+        run_check(results, driver, logger, "E2E_032", "E2E Booking Escrow", "End-to-end customer booking modal & escrow OTP creation", "Critical", check_e2e_booking_escrow_workflow, "Functional Testing")
+        run_check(results, driver, logger, "E2E_033", "Browser Security", "JWT session hygiene & customer->admin RBAC enforcement", "Critical", check_browser_session_rbac_security, "Security Testing")
         run_check(results, driver, logger, "E2E_031", "Error Handling", "No unexpected severe console errors across suite", "Critical", check_no_unexpected_console_errors, "Selenium Testing")
     except Exception as exc:
         logger.error("Selenium suite aborted due to setup error: %s", exc)
@@ -519,7 +623,7 @@ def run():
     )
     with open("Test Results/Summary/summary.md", "w") as f:
         f.write(
-            f"# Live GitHub Pages E2E Execution Summary\n\n"
+            f"# SafeNest Web E2E Execution Summary\n\n"
             f"- **Deployment URL:** {BASE_URL}\n"
             f"- **Total Test Cases Executed:** {total}\n"
             f"- **Passed:** {passed}\n"

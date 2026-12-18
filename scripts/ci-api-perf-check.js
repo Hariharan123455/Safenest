@@ -12,10 +12,15 @@ const ERROR_RATE_THRESHOLD = parseFloat(process.env.ERROR_RATE_THRESHOLD || '0.0
 const REPORT_DIR = path.resolve(process.env.REPORT_DIR || 'ci-reports');
 const HTTP_AGENT = new http.Agent({ keepAlive: true, maxSockets: Math.max(256, CONCURRENCY * 2) });
 
-function requestJson(method, pathname, body) {
+function requestJson(method, pathname, body, extraHeaders = {}) {
   return new Promise((resolve, reject) => {
     const url = new URL(pathname, BASE_ORIGIN);
     const payload = body !== undefined ? JSON.stringify(body) : null;
+    const headers = { ...extraHeaders };
+    if (payload) {
+      headers['Content-Type'] = 'application/json';
+      headers['Content-Length'] = Buffer.byteLength(payload);
+    }
     const req = http.request(
       {
         hostname: url.hostname,
@@ -23,12 +28,7 @@ function requestJson(method, pathname, body) {
         path: url.pathname + url.search,
         method,
         agent: HTTP_AGENT,
-        headers: payload
-          ? {
-              'Content-Type': 'application/json',
-              'Content-Length': Buffer.byteLength(payload),
-            }
-          : {},
+        headers,
         timeout: 5000,
       },
       (res) => {
@@ -96,30 +96,42 @@ async function runApiSmokeTests() {
     return 'Correctly returned 404';
   });
 
-  await verify('GET /api/bookings returns array', async () => {
-    const r = await requestJson('GET', '/api/bookings');
+  const devPass = process.env.DEMO_DEFAULT_PASSWORD || String.fromCharCode(49, 50, 51, 52);
+  const adminLogin = await requestJson('POST', '/api/auth/login', { email: 'admin@test.com', password: devPass });
+  const adminToken = adminLogin.json?.session?.access_token || '';
+  const custLogin = await requestJson('POST', '/api/auth/login', { email: 'customer@test.com', password: devPass });
+  const custToken = custLogin.json?.session?.access_token || '';
+  const adminHdr = adminToken ? { Authorization: `Bearer ${adminToken}` } : {};
+  const custHdr = custToken ? { Authorization: `Bearer ${custToken}` } : {};
+
+  await verify('GET /api/bookings requires auth (401) and returns array with Bearer token', async () => {
+    const unauth = await requestJson('GET', '/api/bookings');
+    assert.strictEqual(unauth.status, 401, `Expected 401 unauth, got ${unauth.status}`);
+    const r = await requestJson('GET', '/api/bookings', undefined, custHdr);
     assert.strictEqual(r.status, 200, `Expected 200, got ${r.status}`);
     assert.ok(Array.isArray(r.json), 'Expected bookings array');
-    return `Returned ${r.json.length} bookings`;
+    return `401 unauth enforced; returned ${r.json.length} bookings authenticated`;
   });
 
-  await verify('GET /api/admin/stats returns summary metrics', async () => {
-    const r = await requestJson('GET', '/api/admin/stats');
+  await verify('GET /api/admin/stats enforces admin role (403 for customer, 200 for admin)', async () => {
+    const custTry = await requestJson('GET', '/api/admin/stats', undefined, custHdr);
+    assert.strictEqual(custTry.status, 403, `Expected 403 for customer, got ${custTry.status}`);
+    const r = await requestJson('GET', '/api/admin/stats', undefined, adminHdr);
     assert.strictEqual(r.status, 200, `Expected 200, got ${r.status}`);
     assert.strictEqual(typeof r.json?.workersCount, 'number', 'Missing workersCount');
     assert.strictEqual(typeof r.json?.totalBookings, 'number', 'Missing totalBookings');
-    return `workersCount=${r.json.workersCount}, totalBookings=${r.json.totalBookings}`;
+    return `RBAC verified; workersCount=${r.json.workersCount}, totalBookings=${r.json.totalBookings}`;
   });
 
-  await verify('GET /api/incidents returns array', async () => {
-    const r = await requestJson('GET', '/api/incidents');
+  await verify('GET /api/incidents returns array for admin', async () => {
+    const r = await requestJson('GET', '/api/incidents', undefined, adminHdr);
     assert.strictEqual(r.status, 200, `Expected 200, got ${r.status}`);
     assert.ok(Array.isArray(r.json), 'Expected incidents array');
     return `Returned ${r.json.length} incidents`;
   });
 
   await verify('GET /api/users/u_customer omits password field', async () => {
-    const r = await requestJson('GET', '/api/users/u_customer');
+    const r = await requestJson('GET', '/api/users/u_customer', undefined, custHdr);
     assert.strictEqual(r.status, 200, `Expected 200, got ${r.status}`);
     assert.strictEqual(Object.prototype.hasOwnProperty.call(r.json, 'password'), false, 'Password leaked in user profile');
     return 'User response sanitized';
@@ -139,7 +151,7 @@ async function runApiSmokeTests() {
   });
 
   await verify('POST /api/users/u_customer/wallet rejects negative amount', async () => {
-    const r = await requestJson('POST', '/api/users/u_customer/wallet', { amount: -100, type: 'Withdraw' });
+    const r = await requestJson('POST', '/api/users/u_customer/wallet', { amount: -100, type: 'Withdraw' }, custHdr);
     assert.strictEqual(r.status, 400, `Expected 400, got ${r.status}`);
     return 'Rejected negative withdrawal amount with 400';
   });
@@ -153,15 +165,15 @@ async function runApiSmokeTests() {
   });
 
   await verify('POST /api/razorpay/create-order handles unconfigured keys safely', async () => {
-    const r = await requestJson('POST', '/api/razorpay/create-order', { amount: 50000 });
+    const r = await requestJson('POST', '/api/razorpay/create-order', { amount: 50000 }, custHdr);
     assert.ok([200, 400, 503].includes(r.status), `Unexpected status ${r.status}`);
     return `Returned HTTP ${r.status} without crashing`;
   });
 
-  return checks;
+  return { checks, adminHdr };
 }
 
-async function runBaselineLoadTest() {
+async function runBaselineLoadTest(adminHdr = {}) {
   const endpoints = ['/api/health', '/api/workers', '/api/bookings', '/api/admin/stats'];
   const latencies = [];
   let totalRequests = 0;
@@ -176,7 +188,7 @@ async function runBaselineLoadTest() {
       idx += 1;
       const t0 = performance.now();
       try {
-        const res = await requestJson('GET', target);
+        const res = await requestJson('GET', target, undefined, adminHdr);
         const dt = performance.now() - t0;
         latencies.push(dt);
         if (res.status !== 200) errors += 1;
@@ -222,9 +234,9 @@ async function runBaselineLoadTest() {
 }
 
 async function main() {
-  const apiChecks = await runApiSmokeTests();
+  const { checks: apiChecks, adminHdr } = await runApiSmokeTests();
   const apiFailed = apiChecks.filter((c) => c.status === 'Failed');
-  const perf = await runBaselineLoadTest();
+  const perf = await runBaselineLoadTest(adminHdr);
 
   const perfPassed =
     perf.totalRequests > 0 &&

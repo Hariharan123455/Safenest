@@ -1,10 +1,10 @@
-name: SafeNest CI Testing & Excel Report Pipeline
+name: SafeNest CI Testing, APK Build & Deployment Pipeline
 
 on:
   push:
-    branches: [ main ]
+    branches: [main]
   pull_request:
-    branches: [ main ]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -25,28 +25,31 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: '24'
-          cache: 'npm'
+          node-version: "24"
+          cache: "npm"
 
       - name: Install Node Dependencies
         run: npm ci
 
       - name: Static Analysis & Backend Suite (Unit, API, Functional, Validation, Security)
         env:
-          EXPO_NO_TELEMETRY: '1'
+          EXPO_NO_TELEMETRY: "1"
         run: |
           node -c server.js
-          npx eslint src/ plugins/ --max-warnings=50
+          node -c api/index.js
+          npx eslint src/ plugins/ api/ --max-warnings=50
           node tests/run-suite.js
 
-      - name: Build Production Web Bundle
+      - name: Build Production Web Bundle (Root / for Vercel)
         env:
-          EXPO_NO_TELEMETRY: '1'
+          EXPO_NO_TELEMETRY: "1"
+          EXPO_PUBLIC_API_URL: ${{ vars.EXPO_PUBLIC_API_URL || '' }}
+          EXPO_PUBLIC_RAZORPAY_KEY_ID: ${{ vars.EXPO_PUBLIC_RAZORPAY_KEY_ID || '' }}
         run: |
           npx expo export --platform web --output-dir dist
           cp dist/index.html dist/404.html
           test -f dist/index.html
-          grep -q "/Safenest/_expo/" dist/index.html
+          grep -q "/_expo/" dist/index.html
 
       - name: Upload Built Web Bundle Artifact
         uses: actions/upload-artifact@v7
@@ -84,14 +87,14 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: '24'
-          cache: 'npm'
+          node-version: "24"
+          cache: "npm"
 
       - name: Setup Python
         uses: actions/setup-python@v7
         with:
-          python-version: '3.12'
-          cache: 'pip'
+          python-version: "3.12"
+          cache: "pip"
           cache-dependency-path: automation/requirements.txt
 
       - name: Setup Chrome & ChromeDriver
@@ -116,14 +119,14 @@ jobs:
 
       - name: Start Local Backend & Run 100-VU Load, Security & Readiness Checks
         env:
-          PORT: '5001'
-          DB_FILE: '/tmp/ci-db.json'
-          LOAD_CONCURRENCY: '100'
-          LOAD_DURATION_SEC: '60'
-          P95_THRESHOLD_MS: '500'
-          ERROR_RATE_THRESHOLD: '0.01'
-          REPORT_DIR: 'Test Results/JSON'
-          EXPO_NO_TELEMETRY: '1'
+          PORT: "5001"
+          DB_FILE: "/tmp/ci-db.json"
+          LOAD_CONCURRENCY: "100"
+          LOAD_DURATION_SEC: "60"
+          P95_THRESHOLD_MS: "500"
+          ERROR_RATE_THRESHOLD: "0.01"
+          REPORT_DIR: "Test Results/JSON"
+          EXPO_NO_TELEMETRY: "1"
         run: |
           mkdir -p "Test Results/JSON" "Test Results/Logs"
           cp db.json /tmp/ci-db.json
@@ -146,12 +149,13 @@ jobs:
           test "$READY" -eq 1
           node scripts/ci-api-perf-check.js
           node scripts/collect-security-and-deploy-checks.js
+          npm audit --audit-level=high
 
       - name: Run Selenium E2E Suite Against Local Web App + Local Backend
         env:
-          PORT: '5001'
-          DB_FILE: '/tmp/ci-e2e-db.json'
-          HEADLESS: 'true'
+          PORT: "5001"
+          DB_FILE: "/tmp/ci-e2e-db.json"
+          HEADLESS: "true"
           CHROME_BIN: ${{ steps.chrome.outputs.chrome-path }}
           CHROMEDRIVER_PATH: ${{ steps.chrome.outputs.chromedriver-path }}
         run: |
@@ -202,21 +206,21 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: '24'
-          cache: 'npm'
+          node-version: "24"
+          cache: "npm"
 
       - name: Setup Python
         uses: actions/setup-python@v7
         with:
-          python-version: '3.12'
-          cache: 'pip'
+          python-version: "3.12"
+          cache: "pip"
           cache-dependency-path: mobile-automation/appium/requirements.txt
 
       - name: Setup Java 17 (Temurin)
         uses: actions/setup-java@v6
         with:
-          distribution: 'temurin'
-          java-version: '17'
+          distribution: "temurin"
+          java-version: "17"
 
       - name: Cache Gradle Dependencies & Wrapper
         uses: actions/cache@v5
@@ -231,6 +235,41 @@ jobs:
       - name: Setup Android SDK & Platform Tools
         uses: android-actions/setup-android@v4
 
+      - name: Install Node Dependencies
+        run: npm ci
+
+      - name: Generate Native Android Project & Build Self-Contained Release APK
+        env:
+          EXPO_NO_TELEMETRY: "1"
+          EXPO_PUBLIC_API_URL: ""
+        run: |
+          npx expo prebuild --platform android --no-install --clean
+          chmod +x android/gradlew
+          (cd android && ./gradlew assembleRelease --no-daemon -Pandroid.enableMinifyInReleaseBuilds=false)
+          mkdir -p apk mobile-automation/appium/apk
+          cp android/app/build/outputs/apk/release/app-release.apk apk/SafeNest.apk
+          cp apk/SafeNest.apk mobile-automation/appium/apk/safenest-ci.apk
+          ls -lh apk/SafeNest.apk
+
+      - name: Upload Direct Downloadable SafeNest.apk
+        if: always() && !cancelled()
+        uses: actions/upload-artifact@v7
+        with:
+          name: SafeNest.apk
+          retention-days: 30
+          archive: false
+          if-no-files-found: ignore
+          path: apk/SafeNest.apk
+
+      - name: Upload Bundled Android APK Archive
+        if: always() && !cancelled()
+        uses: actions/upload-artifact@v7
+        with:
+          name: safenest-android-apk-${{ github.run_number }}
+          retention-days: 30
+          if-no-files-found: ignore
+          path: apk/SafeNest.apk
+
       - name: Enable KVM for Hardware-Accelerated Emulator
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -238,35 +277,14 @@ jobs:
           sudo udevadm trigger --name-match=kvm
           ls -la /dev/kvm
 
-      - name: Install Node, Appium Server, UiAutomator2 & Python Appium Dependencies
+      - name: Install Appium Server 2, UiAutomator2 v3 & Python Appium Dependencies
         run: |
-          npm ci
           python -m pip install --upgrade pip
           python -m pip install -r mobile-automation/appium/requirements.txt
           npm install -g appium@2
           appium --version
-          appium driver install uiautomator2
+          appium driver install uiautomator2@3
           appium driver list --installed
-
-      - name: Generate Native Android Project & Build Self-Contained APK
-        env:
-          EXPO_NO_TELEMETRY: '1'
-        run: |
-          npx expo prebuild --platform android --no-install --clean
-          chmod +x android/gradlew
-          (cd android && ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=x86_64 -Pandroid.enableMinifyInReleaseBuilds=false)
-          mkdir -p mobile-automation/appium/apk
-          cp android/app/build/outputs/apk/release/app-release.apk mobile-automation/appium/apk/safenest-ci.apk
-          ls -lh mobile-automation/appium/apk/safenest-ci.apk
-
-      - name: Upload Built Android CI APK
-        if: always() && !cancelled()
-        uses: actions/upload-artifact@v7
-        with:
-          name: safenest-android-apk-${{ github.run_number }}
-          retention-days: 14
-          if-no-files-found: ignore
-          path: mobile-automation/appium/apk/safenest-ci.apk
 
       - name: Boot Android API 34 Emulator & Run Live Appium Suite
         uses: reactivecircus/android-emulator-runner@v2
@@ -298,9 +316,42 @@ jobs:
           if-no-files-found: ignore
           path: _raw_appium
 
+  vercel-deploy:
+    name: Deploy Web + Serverless API to Vercel (When Secrets Configured)
+    needs: [build-and-unit-tests, web-e2e-and-perf]
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: "npm"
+
+      - name: Check Vercel Deployment Secrets & Deploy
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+          EXPO_NO_TELEMETRY: "1"
+        run: |
+          if [ -z "$VERCEL_TOKEN" ] || [ -z "$VERCEL_ORG_ID" ] || [ -z "$VERCEL_PROJECT_ID" ]; then
+            echo "::notice::Vercel secrets (VERCEL_TOKEN, VERCEL_ORG_ID, VERCEL_PROJECT_ID) are not configured in GitHub Repository Secrets. Configure them to enable automated production deployment."
+            exit 0
+          fi
+          npm install -g vercel
+          vercel pull --yes --environment=production --token="$VERCEL_TOKEN"
+          vercel build --prod --token="$VERCEL_TOKEN"
+          DEPLOY_URL=$(vercel deploy --prebuilt --prod --yes --token="$VERCEL_TOKEN")
+          echo "Deployed SafeNest to Vercel: $DEPLOY_URL"
+          echo "Vercel Production URL: $DEPLOY_URL" >> "$GITHUB_STEP_SUMMARY"
+
   generate-reports:
     name: Generate Consolidated Excel & HTML Reports
-    needs: [ build-and-unit-tests, web-e2e-and-perf, android-apk-and-appium ]
+    needs: [build-and-unit-tests, web-e2e-and-perf, android-apk-and-appium]
     if: always() && !cancelled()
     runs-on: ubuntu-latest
     steps:
@@ -310,8 +361,8 @@ jobs:
       - name: Setup Python
         uses: actions/setup-python@v7
         with:
-          python-version: '3.12'
-          cache: 'pip'
+          python-version: "3.12"
+          cache: "pip"
           cache-dependency-path: automation/requirements.txt
 
       - name: Install Report Generation Dependencies
@@ -327,7 +378,7 @@ jobs:
       - name: Download All Available Test Result Artifacts
         uses: actions/download-artifact@v8
         with:
-          pattern: 'safenest-raw-*'
+          pattern: "safenest-raw-*"
           path: Test Results
           merge-multiple: true
 
@@ -354,6 +405,33 @@ jobs:
           retention-days: 30
           archive: false
           path: Test Results/Excel/Automation_Test_Report.xlsx
+
+      - name: Upload Direct Downloadable Appium, Selenium E2E & Security Excel Reports
+        uses: actions/upload-artifact@v7
+        with:
+          name: Appium_Test_Report.xlsx
+          retention-days: 30
+          archive: false
+          if-no-files-found: ignore
+          path: Test Results/Excel/Appium_Test_Report.xlsx
+
+      - name: Upload Direct Downloadable Selenium_E2E_Test_Report.xlsx
+        uses: actions/upload-artifact@v7
+        with:
+          name: Selenium_E2E_Test_Report.xlsx
+          retention-days: 30
+          archive: false
+          if-no-files-found: ignore
+          path: Test Results/Excel/Selenium_E2E_Test_Report.xlsx
+
+      - name: Upload Direct Downloadable Security_Test_Report.xlsx
+        uses: actions/upload-artifact@v7
+        with:
+          name: Security_Test_Report.xlsx
+          retention-days: 30
+          archive: false
+          if-no-files-found: ignore
+          path: Test Results/Excel/Security_Test_Report.xlsx
 
       - name: Publish Consolidated Summary to GitHub Actions
         run: |

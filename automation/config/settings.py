@@ -1,6 +1,6 @@
 import os
 
-BASE_URL = os.environ.get("BASE_URL", "http://localhost:8081/Safenest/").rstrip("/") + "/"
+BASE_URL = os.environ.get("BASE_URL", "http://localhost:8081/").rstrip("/") + "/"
 HEADLESS = os.environ.get("HEADLESS", "true").lower() == "true"
 ALLOW_LOCAL_BASE_URL = os.environ.get("ALLOW_LOCAL_BASE_URL", "true").lower() == "true"
 EXPLICIT_WAIT = int(os.environ.get("EXPLICIT_WAIT", "20"))

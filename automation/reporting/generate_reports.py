@@ -473,6 +473,50 @@ def build_excel_report(data: dict):
     write_table_sheet(wb_fail, "Failed & Blocked Tests", master_headers, failed_rows + blocked_rows, status_col_idx=7)
     wb_fail.save(EXCEL_DIR / "Failed_Test_Cases.xlsx")
 
+    def write_focused_workbook(filename: str, sheet_title: str, headers: list, rows: list, st_idx: int):
+        wb_f = openpyxl.Workbook()
+        ws_f = wb_f.active
+        ws_f.title = "Summary"
+        p_cnt = sum(1 for r in rows if r[st_idx - 1] == "Passed")
+        f_cnt = sum(1 for r in rows if r[st_idx - 1] == "Failed")
+        b_cnt = sum(1 for r in rows if r[st_idx - 1] == "Blocked")
+        s_cnt = sum(1 for r in rows if r[st_idx - 1] == "Skipped")
+        pct = round((p_cnt / (p_cnt + f_cnt)) * 100, 2) if (p_cnt + f_cnt) else 0.0
+        for srow in [
+            ["Suite", sheet_title],
+            ["Total Cases", len(rows)],
+            ["Passed", p_cnt],
+            ["Failed", f_cnt],
+            ["Blocked", b_cnt],
+            ["Skipped", s_cnt],
+            ["Executed Pass Rate (%)", pct],
+        ]:
+            ws_f.append(srow)
+        write_table_sheet(wb_f, sheet_title, headers, rows, status_col_idx=st_idx)
+        wb_f.save(EXCEL_DIR / filename)
+
+    write_focused_workbook(
+        "Appium_Test_Report.xlsx",
+        "Appium Results",
+        ["Test ID", "Feature Module", "Category", "Android Test Case", "Priority", "Source Screen", "Status", "Actual Result / Blocker Reason", "Failure Screenshot"],
+        appium_rows,
+        st_idx=7,
+    )
+    write_focused_workbook(
+        "Selenium_E2E_Test_Report.xlsx",
+        "Selenium & E2E Results",
+        ["Test ID", "Category", "Module", "Browser E2E Check", "Priority", "Status", "Duration (ms)", "Actual Result", "Failure Screenshot"],
+        selenium_rows,
+        st_idx=6,
+    )
+    write_focused_workbook(
+        "Security_Test_Report.xlsx",
+        "Security Testing",
+        master_headers,
+        category_rows("Security Testing"),
+        st_idx=7,
+    )
+
     return {
         "report_path": str(report_path),
         "total": total,
@@ -492,15 +536,15 @@ def build_html_reports(data: dict, stats: dict):
     now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
 
     suites = [
+        ("Web Selenium & E2E Suite (E2E_*)", [r for r in master if r[1] == "Web Selenium"]),
+        ("Android Appium Suite (APP_*)", [r for r in master if r[1] == "Android Appium"]),
+        ("Security Testing (BE_*, SEC_*, E2E_*)", [r for r in master if r[2] == "Security Testing"]),
         ("Unit Testing", [r for r in master if r[2] == "Unit Testing"]),
         ("API Testing", [r for r in master if r[2] == "API Testing"]),
         ("Functional Testing", [r for r in master if r[2] == "Functional Testing"]),
         ("Validation Testing", [r for r in master if r[2] == "Validation Testing"]),
-        ("Selenium Testing", [r for r in master if r[2] == "Selenium Testing"]),
         ("UI/UX Testing", [r for r in master if r[2] == "UI/UX Testing"]),
-        ("Appium Testing", [r for r in master if r[2] == "Appium Testing"]),
         ("Performance Testing", [r for r in master if r[2] == "Performance Testing"]),
-        ("Security Testing", [r for r in master if r[2] == "Security Testing"]),
         ("Deployment Readiness", [r for r in master if r[2] == "Deployment Readiness"]),
     ]
 

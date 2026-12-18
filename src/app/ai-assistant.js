@@ -1,6 +1,6 @@
 import { API_BASE_URL } from '@/constants/api';
 import { Colors } from '@/constants/theme';
-import { customAuth } from '@/utils/auth';
+import { customAuth, authFetch } from '@/utils/auth';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useRef, useState } from 'react';
@@ -47,7 +47,7 @@ export default function AIAssistantScreen() {
     try {
       const { data: sessionData } = await customAuth.getSession();
       const userId = sessionData?.session?.user?.id;
-      const response = await fetch(`${API_BASE_URL}/ai/chat`, {
+      const response = await authFetch(`${API_BASE_URL}/ai/chat`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ text: userText, userId })

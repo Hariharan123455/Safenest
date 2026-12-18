@@ -20,7 +20,7 @@ import { useRouter } from 'expo-router';
 import { Colors } from '@/constants/theme';
 import { API_BASE_URL } from '@/constants/api';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { customAuth, analyzeRoleFromEmail } from '@/utils/auth';
+import { customAuth, analyzeRoleFromEmail, authFetch } from '@/utils/auth';
 import { createAudioPlayer, setAudioModeAsync } from 'expo-audio';
 import * as Location from 'expo-location';
 import * as LocalAuthentication from 'expo-local-authentication';
@@ -147,12 +147,14 @@ export default function HomeDashboard() {
         const workersData = await response.json();
         setWorkers(workersData);
 
-        const bookingsRes = await fetch(`${API_BASE_URL}/bookings`);
-        const bookingsData = await bookingsRes.json();
-        setBookings(bookingsData);
+        const bookingsRes = await authFetch(`${API_BASE_URL}/bookings`);
+        if (bookingsRes.ok) {
+          const bookingsData = await bookingsRes.json();
+          setBookings(Array.isArray(bookingsData) ? bookingsData : []);
+        }
 
         const activeUserId = session?.user?.id || (role === 'admin' ? 'u_admin' : (role === 'worker' ? 'u_worker' : 'u_customer'));
-        const userRes = await fetch(`${API_BASE_URL}/users/${activeUserId}`);
+        const userRes = await authFetch(`${API_BASE_URL}/users/${activeUserId}`);
         if (userRes.ok) {
           const userData = await userRes.json();
           setUserProfile(userData);
@@ -161,7 +163,7 @@ export default function HomeDashboard() {
         }
 
         if (role === 'admin') {
-          const statsRes = await fetch(`${API_BASE_URL}/admin/stats`);
+          const statsRes = await authFetch(`${API_BASE_URL}/admin/stats`);
           if (statsRes.ok) {
             const statsData = await statsRes.json();
             setAdminStats(statsData);
@@ -268,7 +270,7 @@ export default function HomeDashboard() {
             (loc) => {
               if (!loc?.coords) return;
               setUserCoords({ latitude: loc.coords.latitude, longitude: loc.coords.longitude });
-              fetch(`${API_BASE_URL}/bookings/${activeWorkerJobId}/location`, {
+              authFetch(`${API_BASE_URL}/bookings/${activeWorkerJobId}/location`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ latitude: loc.coords.latitude, longitude: loc.coords.longitude })
@@ -342,7 +344,7 @@ export default function HomeDashboard() {
 
     setIsSubmittingBooking(true);
     try {
-      const res = await fetch(`${API_BASE_URL}/bookings`, {
+      const res = await authFetch(`${API_BASE_URL}/bookings`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -383,7 +385,7 @@ export default function HomeDashboard() {
           style: "destructive",
           onPress: async () => {
             try {
-              const res = await fetch(`${API_BASE_URL}/bookings/${bookingId}/cancel`, { method: 'POST' });
+              const res = await authFetch(`${API_BASE_URL}/bookings/${bookingId}/cancel`, { method: 'POST' });
               const data = await res.json();
               if (!res.ok) throw new Error(data.error || 'Cancel failed');
               Alert.alert("Refunded", data.message);
@@ -399,7 +401,7 @@ export default function HomeDashboard() {
 
   const handleDeclineJob = async (bookingId) => {
     try {
-      const res = await fetch(`${API_BASE_URL}/bookings/${bookingId}/decline`, { method: 'POST' });
+      const res = await authFetch(`${API_BASE_URL}/bookings/${bookingId}/decline`, { method: 'POST' });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Decline failed');
       Alert.alert("Job Declined", "The customer has been notified and refunded.");
@@ -447,7 +449,7 @@ export default function HomeDashboard() {
     setIsVerifyingOtp(true);
     try {
       const endpoint = otpType === 'start' ? 'verify-start-otp' : 'verify-end-otp';
-      const res = await fetch(`${API_BASE_URL}/bookings/${targetBooking.id}/${endpoint}`, {
+      const res = await authFetch(`${API_BASE_URL}/bookings/${targetBooking.id}/${endpoint}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ otp: inputOtp })
@@ -469,7 +471,7 @@ export default function HomeDashboard() {
 
   const handleUpdateBookingStatus = async (bookingId, nextStatus) => {
     try {
-      await fetch(`${API_BASE_URL}/bookings/${bookingId}`, {
+      await authFetch(`${API_BASE_URL}/bookings/${bookingId}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status: nextStatus })
@@ -483,7 +485,7 @@ export default function HomeDashboard() {
   const handleToggleWorkerAvailability = async (newVal) => {
     if (!currentWorker?.id) return;
     try {
-      await fetch(`${API_BASE_URL}/workers/${currentWorker.id}`, {
+      await authFetch(`${API_BASE_URL}/workers/${currentWorker.id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ availability: newVal ? 'Available' : 'Busy' })
@@ -500,7 +502,7 @@ export default function HomeDashboard() {
       return;
     }
     try {
-      await fetch(`${API_BASE_URL}/workers`, {
+      await authFetch(`${API_BASE_URL}/workers`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -524,7 +526,7 @@ export default function HomeDashboard() {
   const handleTopUpWallet = async (amount) => {
     try {
       const activeUserId = session?.user?.id || userProfile?.id || 'u_customer';
-      const res = await fetch(`${API_BASE_URL}/users/${activeUserId}/wallet`, {
+      const res = await authFetch(`${API_BASE_URL}/users/${activeUserId}/wallet`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ amount, type: 'Deposit', description: `Quick Top-up ₹${amount}` })
@@ -546,7 +548,7 @@ export default function HomeDashboard() {
     }
     try {
       const activeUserId = session?.user?.id || userProfile?.id || 'u_customer';
-      const res = await fetch(`${API_BASE_URL}/users/${activeUserId}/emergency-contacts`, {
+      const res = await authFetch(`${API_BASE_URL}/users/${activeUserId}/emergency-contacts`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ phone: trimmed })
@@ -569,7 +571,7 @@ export default function HomeDashboard() {
   const handleRemoveEmergencyContact = async (phone) => {
     try {
       const activeUserId = session?.user?.id || userProfile?.id || 'u_customer';
-      const res = await fetch(`${API_BASE_URL}/users/${activeUserId}/emergency-contacts`, {
+      const res = await authFetch(`${API_BASE_URL}/users/${activeUserId}/emergency-contacts`, {
         method: 'DELETE',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ phone })
@@ -611,7 +613,7 @@ export default function HomeDashboard() {
             try {
               const activeBooking = roleBookings.find(b => b.status === 'Active' || b.status === 'Accepted') || roleBookings[0];
               const bookingId = activeBooking ? activeBooking.id : 'b1';
-              await fetch(`${API_BASE_URL}/bookings/${bookingId}/sos`, {
+              await authFetch(`${API_BASE_URL}/bookings/${bookingId}/sos`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
@@ -635,7 +637,7 @@ export default function HomeDashboard() {
   // Admin Actions
   const handleAdminKycAction = async (workerId, action) => {
     try {
-      const res = await fetch(`${API_BASE_URL}/admin/kyc/${workerId}/${action}`, { method: 'POST' });
+      const res = await authFetch(`${API_BASE_URL}/admin/kyc/${workerId}/${action}`, { method: 'POST' });
       if (res.ok) {
         Alert.alert(
           action === 'approve' ? 'KYC Approved' : 'KYC Rejected',
@@ -650,7 +652,7 @@ export default function HomeDashboard() {
 
   const handleAdminResolveAlert = async (alertId) => {
     try {
-      const res = await fetch(`${API_BASE_URL}/admin/alerts/${alertId}/resolve`, { method: 'POST' });
+      const res = await authFetch(`${API_BASE_URL}/admin/alerts/${alertId}/resolve`, { method: 'POST' });
       if (res.ok) {
         Alert.alert('SOS Resolved', 'Emergency alert marked as resolved.');
         fetchData(true);
@@ -662,7 +664,7 @@ export default function HomeDashboard() {
 
   const handleAdminResolveIncident = async (incidentId) => {
     try {
-      const res = await fetch(`${API_BASE_URL}/admin/incidents/${incidentId}/resolve`, { method: 'POST' });
+      const res = await authFetch(`${API_BASE_URL}/admin/incidents/${incidentId}/resolve`, { method: 'POST' });
       if (res.ok) {
         Alert.alert('Incident Resolved', 'Safety compliance ticket closed.');
         fetchData(true);

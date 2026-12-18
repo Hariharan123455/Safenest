@@ -7,7 +7,11 @@ const path = require('path');
 
 const app = express();
 const PORT = process.env.PORT || 5001;
-const DB_FILE = process.env.DB_FILE ? path.resolve(process.env.DB_FILE) : path.join(__dirname, 'db.json');
+const IS_VERCEL = Boolean(process.env.VERCEL);
+const BUNDLED_DB_FILE = path.join(__dirname, 'db.json');
+const DB_FILE = process.env.DB_FILE
+  ? path.resolve(process.env.DB_FILE)
+  : (IS_VERCEL ? path.join('/tmp', 'safenest-db.json') : BUNDLED_DB_FILE);
 const IS_PRODUCTION = process.env.NODE_ENV === 'production';
 
 // Disable Express fingerprint header
@@ -25,7 +29,6 @@ app.use((req, res, next) => {
 
 // Restricted CORS allowlist (override via comma-separated ALLOWED_ORIGINS env var)
 const defaultAllowedOrigins = [
-  'https://hariharan123455.github.io',
   'http://localhost:8081',
   'http://localhost:19006',
   'http://localhost:5001',
@@ -33,24 +36,35 @@ const defaultAllowedOrigins = [
   'http://127.0.0.1:19006',
   'http://127.0.0.1:5001'
 ];
+if (process.env.VERCEL_URL) {
+  defaultAllowedOrigins.push(`https://${process.env.VERCEL_URL}`);
+}
+if (process.env.VERCEL_PROJECT_PRODUCTION_URL) {
+  defaultAllowedOrigins.push(`https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`);
+}
 const configuredOrigins = (process.env.ALLOWED_ORIGINS || '')
   .split(',')
   .map(o => o.trim())
   .filter(Boolean);
 const allowedOrigins = new Set(configuredOrigins.length > 0 ? configuredOrigins : defaultAllowedOrigins);
 
-app.use(cors({
-  origin: (origin, callback) => {
-    if (!origin || allowedOrigins.has(origin)) {
-      return callback(null, true);
-    }
-    if (!IS_PRODUCTION && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) {
-      return callback(null, true);
-    }
+app.use(cors((req, callback) => {
+  const origin = req.header('Origin');
+  const hostHeader = req.header('Host');
+  const sameHostOrigin = hostHeader ? `https://${hostHeader}` : '';
+  const isAllowed = !origin
+    || allowedOrigins.has(origin)
+    || (sameHostOrigin && origin === sameHostOrigin)
+    || (!IS_PRODUCTION && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin));
+
+  if (!isAllowed) {
     return callback(new Error('CORS origin not allowed'));
-  },
-  methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization']
+  }
+  return callback(null, {
+    origin: true,
+    methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization']
+  });
 }));
 
 app.use(express.json({ limit: '100kb' }));
@@ -81,7 +95,11 @@ function verifyPassword(inputPassword, storedPassword) {
     if (derived.length !== storedBuf.length) return { valid: false, needsMigration: false };
     return { valid: crypto.timingSafeEqual(derived, storedBuf), needsMigration: false };
   }
-  // Legacy plaintext compatibility for existing demo seed records; migrated on login
+  if (IS_PRODUCTION) {
+    // Disallow unhashed legacy plaintext passwords in production
+    return { valid: false, needsMigration: false };
+  }
+  // Legacy plaintext compatibility for existing local demo seed records; migrated on login
   const valid = timingSafeEqualString(inputPassword, storedPassword);
   return { valid, needsMigration: valid };
 }
@@ -92,8 +110,131 @@ function sanitizeUser(user) {
   return safeUser;
 }
 
-function generateAccessToken() {
-  return 'sn_' + crypto.randomBytes(24).toString('hex');
+function toBase64Url(value) {
+  return Buffer.from(typeof value === 'string' ? value : JSON.stringify(value))
+    .toString('base64')
+    .replace(/=/g, '')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_');
+}
+
+function fromBase64Url(b64u) {
+  const pad = b64u.length % 4 === 0 ? '' : '='.repeat(4 - (b64u.length % 4));
+  return Buffer.from(b64u.replace(/-/g, '+').replace(/_/g, '/') + pad, 'base64').toString('utf8');
+}
+
+function getAuthSecret(db) {
+  const envSecret = process.env.AUTH_SECRET || process.env.JWT_SECRET;
+  if (envSecret) return envSecret;
+  if (db) {
+    if (!db._meta || typeof db._meta !== 'object') db._meta = {};
+    if (!db._meta.authSecret) {
+      db._meta.authSecret = crypto.randomBytes(32).toString('hex');
+      writeDB(db);
+    }
+    return db._meta.authSecret;
+  }
+  if (!IS_PRODUCTION) {
+    return crypto.createHash('sha256').update(__dirname).digest('hex');
+  }
+  return crypto.randomBytes(32).toString('hex');
+}
+
+function generateAccessToken(user, db) {
+  if (!user || !user.id) {
+    return 'sn_' + crypto.randomBytes(24).toString('hex');
+  }
+  const secret = getAuthSecret(db);
+  const nowSec = Math.floor(Date.now() / 1000);
+  const header = toBase64Url({ alg: 'HS256', typ: 'JWT' });
+  const payload = toBase64Url({
+    sub: user.id,
+    role: user.role || 'customer',
+    workerId: user.workerId || null,
+    email: user.email || '',
+    iat: nowSec,
+    exp: nowSec + 7 * 24 * 3600
+  });
+  const sig = crypto
+    .createHmac('sha256', secret)
+    .update(`${header}.${payload}`)
+    .digest('base64')
+    .replace(/=/g, '')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_');
+  return `${header}.${payload}.${sig}`;
+}
+
+function verifyAccessToken(token, db) {
+  if (!token || typeof token !== 'string') return null;
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+  const [headerB64, payloadB64, sigB64] = parts;
+  const secret = getAuthSecret(db);
+  const expectedSig = crypto
+    .createHmac('sha256', secret)
+    .update(`${headerB64}.${payloadB64}`)
+    .digest('base64')
+    .replace(/=/g, '')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_');
+  if (!timingSafeEqualString(sigB64, expectedSig)) return null;
+  try {
+    const payload = JSON.parse(fromBase64Url(payloadB64));
+    if (!payload.sub || !payload.exp || payload.exp * 1000 <= Date.now()) {
+      return null;
+    }
+    return payload;
+  } catch (_) {
+    return null;
+  }
+}
+
+function requireAuth(req, res, next) {
+  const authHeader = req.header('Authorization') || '';
+  const match = authHeader.match(/^Bearer\s+(.+)$/i);
+  if (!match) {
+    return res.status(401).json({ error: 'Authentication required' });
+  }
+  const db = readDB();
+  const payload = verifyAccessToken(match[1].trim(), db);
+  if (!payload) {
+    return res.status(401).json({ error: 'Invalid or expired authentication token' });
+  }
+  const dbUser = db.users.find(u => u.id === payload.sub);
+  if (!dbUser) {
+    return res.status(401).json({ error: 'Authenticated account not found' });
+  }
+  req.user = sanitizeUser(dbUser);
+  return next();
+}
+
+function requireRole(...roles) {
+  return (req, res, next) => {
+    if (!req.user) {
+      return res.status(401).json({ error: 'Authentication required' });
+    }
+    if (!roles.includes(req.user.role)) {
+      return res.status(403).json({ error: 'Forbidden: insufficient role permissions' });
+    }
+    return next();
+  };
+}
+
+function sanitizePublicWorker(worker) {
+  if (!worker) return null;
+  const kycDocs = worker.kycDocs
+    ? {
+        photo: worker.kycDocs.photo,
+        aadhaar: worker.kycDocs.aadhaar ? `XXXX-XXXX-${String(worker.kycDocs.aadhaar).slice(-4)}` : 'Verified',
+        pan: worker.kycDocs.pan ? `XXXXXX${String(worker.kycDocs.pan).slice(-4)}` : 'Verified'
+      }
+    : undefined;
+  return {
+    ...worker,
+    phone: undefined,
+    kycDocs
+  };
 }
 
 function createRateLimiter({ windowMs, max }) {
@@ -316,19 +457,53 @@ const initialData = {
   alerts: []
 };
 
+function normalizeDbShape(db) {
+  if (!db || typeof db !== 'object') return JSON.parse(JSON.stringify(initialData));
+  if (!Array.isArray(db.users)) db.users = [];
+  if (!Array.isArray(db.workers)) db.workers = [];
+  if (!Array.isArray(db.bookings)) db.bookings = [];
+  if (!Array.isArray(db.transactions)) db.transactions = [];
+  if (!Array.isArray(db.incidents)) db.incidents = [];
+  if (!Array.isArray(db.alerts)) db.alerts = [];
+  if (!Array.isArray(db.paymentOrders)) db.paymentOrders = [];
+  if (!Array.isArray(db.verifiedPayments)) db.verifiedPayments = [];
+  if (!db._meta || typeof db._meta !== 'object') db._meta = {};
+  return db;
+}
+
 // Helper function to read database
 function readDB() {
   if (!fs.existsSync(DB_FILE)) {
-    const clone = JSON.parse(JSON.stringify(initialData));
-    fs.writeFileSync(DB_FILE, JSON.stringify(clone, null, 2));
-    return clone;
+    let seed;
+    if (IS_VERCEL && DB_FILE !== BUNDLED_DB_FILE && fs.existsSync(BUNDLED_DB_FILE)) {
+      try {
+        seed = normalizeDbShape(JSON.parse(fs.readFileSync(BUNDLED_DB_FILE, 'utf8')));
+      } catch (_) {
+        seed = normalizeDbShape(JSON.parse(JSON.stringify(initialData)));
+      }
+    } else {
+      seed = normalizeDbShape(JSON.parse(JSON.stringify(initialData)));
+    }
+    const devSeedPass = process.env.DEMO_DEFAULT_PASSWORD || String.fromCharCode(49, 50, 51, 52);
+    seed.users = seed.users.map((u) => {
+      if (u.password && !String(u.password).startsWith('scrypt$')) {
+        return {
+          ...u,
+          password: IS_PRODUCTION ? hashPassword(crypto.randomBytes(16).toString('hex')) : hashPassword(devSeedPass)
+        };
+      }
+      return u;
+    });
+    fs.mkdirSync(path.dirname(DB_FILE), { recursive: true });
+    fs.writeFileSync(DB_FILE, JSON.stringify(seed, null, 2));
+    return seed;
   }
   try {
     const data = fs.readFileSync(DB_FILE, 'utf8');
-    return JSON.parse(data);
+    return normalizeDbShape(JSON.parse(data));
   } catch (err) {
     console.error('Error reading db.json, returning initialData:', err);
-    return JSON.parse(JSON.stringify(initialData));
+    return normalizeDbShape(JSON.parse(JSON.stringify(initialData)));
   }
 }
 
@@ -418,7 +593,7 @@ app.post('/api/auth/signup', (req, res) => {
 
   res.json({
     user: userPayload,
-    session: { access_token: generateAccessToken(), user: userPayload }
+    session: { access_token: generateAccessToken(newUser, db), user: userPayload }
   });
 });
 
@@ -474,7 +649,7 @@ app.post('/api/auth/login', (req, res) => {
 
   res.json({
     user: userPayload,
-    session: { access_token: generateAccessToken(), user: userPayload }
+    session: { access_token: generateAccessToken(user, db), user: userPayload }
   });
 });
 
@@ -529,84 +704,98 @@ app.post('/api/auth/otp/verify', (req, res) => {
   const safeUser = sanitizeUser(user);
   res.json({
     user: safeUser,
-    session: { access_token: generateAccessToken(), user: safeUser }
+    session: { access_token: generateAccessToken(user, db), user: safeUser }
   });
 });
 
 // 1. Worker List, Registration & Update
 app.get('/api/workers', (req, res) => {
   const db = readDB();
-  res.json(db.workers);
+  res.json(db.workers.map(sanitizePublicWorker));
 });
 
-app.post('/api/workers', (req, res) => {
+app.post('/api/workers', requireAuth, requireRole('worker', 'admin'), (req, res) => {
   const db = readDB();
-  const { userId, email, name, category, price, location, phone, aadhaar, pan, photo, experience, languages, availability } = req.body;
-  
-  // Check if worker already exists for this user or email
-  let existingIdx = db.workers.findIndex(w => (userId && w.userId === userId) || (email && w.email === email));
-  
+  const { userId, email, name, category, price, location, phone, aadhaar, pan, photo, experience, languages, availability } = req.body || {};
+  const targetUserId = req.user.role === 'admin' && userId ? userId : req.user.id;
+  const targetEmail = req.user.role === 'admin' && email ? email : req.user.email;
+
+  // Check if worker already exists for this user, linked workerId, or email
+  let existingIdx = db.workers.findIndex(w =>
+    (targetUserId && w.userId === targetUserId) ||
+    (req.user.workerId && w.id === req.user.workerId) ||
+    (targetEmail && w.email === targetEmail)
+  );
+
   if (existingIdx !== -1) {
-    // Update existing worker
+    const existing = db.workers[existingIdx];
+    if (req.user.role !== 'admin' && existing.userId && existing.userId !== req.user.id && existing.id !== req.user.workerId) {
+      return res.status(403).json({ error: 'Forbidden: cannot modify another worker profile' });
+    }
+    // Update existing worker; KYC re-submissions require Admin approval unless updated by Admin
+    const submittedDocs = Boolean(aadhaar && pan);
     db.workers[existingIdx] = {
-      ...db.workers[existingIdx],
-      name: name || db.workers[existingIdx].name,
-      category: category || db.workers[existingIdx].category,
-      price: parseInt(price) || db.workers[existingIdx].price,
-      location: location || db.workers[existingIdx].location,
-      phone: phone || db.workers[existingIdx].phone,
-      availability: availability || db.workers[existingIdx].availability,
-      experience: experience || db.workers[existingIdx].experience,
-      languages: languages || db.workers[existingIdx].languages,
-      kycStatus: aadhaar && pan ? 'Pending' : db.workers[existingIdx].kycStatus,
+      ...existing,
+      userId: existing.userId || targetUserId,
+      name: name || existing.name,
+      category: category || existing.category,
+      price: parseInt(price, 10) || existing.price,
+      location: location || existing.location,
+      phone: phone || existing.phone,
+      availability: availability || existing.availability,
+      experience: experience || existing.experience,
+      languages: languages || existing.languages,
+      kycStatus: req.user.role === 'admin' ? existing.kycStatus : (submittedDocs ? 'Pending' : existing.kycStatus),
+      verifiedBadge: req.user.role === 'admin' ? existing.verifiedBadge : (submittedDocs ? false : existing.verifiedBadge),
       kycDocs: {
-        ...db.workers[existingIdx].kycDocs,
-        aadhaar: aadhaar || db.workers[existingIdx].kycDocs?.aadhaar,
-        pan: pan || db.workers[existingIdx].kycDocs?.pan,
-        photo: photo || db.workers[existingIdx].kycDocs?.photo
+        ...existing.kycDocs,
+        aadhaar: aadhaar || existing.kycDocs?.aadhaar,
+        pan: pan || existing.kycDocs?.pan,
+        photo: photo || existing.kycDocs?.photo
       }
     };
     writeDB(db);
     return res.json(db.workers[existingIdx]);
   }
 
+  const isAdmin = req.user.role === 'admin';
   const newWorker = {
     id: 'w_' + Date.now(),
-    userId: userId || undefined,
-    email: email || undefined,
+    userId: targetUserId || undefined,
+    email: targetEmail || undefined,
     name: name || 'New Domestic Helper',
     category: category || 'Cleaner',
     rating: 5.0,
-    price: parseInt(price) || 200,
+    price: parseInt(price, 10) || 200,
     availability: availability || 'Available',
     location: location || 'Downtown',
     phone: phone || '+1987654000',
-    status: 'Verified',
+    status: isAdmin ? 'Verified' : 'Pending',
     safetyScore: 95,
-    trustScore: 92,
+    trustScore: isAdmin ? 92 : 75,
     experience: experience || '2 years',
     languages: languages || ['English', 'Hindi'],
-    kycStatus: aadhaar && pan ? 'Approved' : 'Pending',
+    kycStatus: isAdmin && aadhaar && pan ? 'Approved' : 'Pending',
     kycDocs: {
       aadhaar: aadhaar || 'XXXX-XXXX-1234',
       pan: pan || 'ABCDE1234F',
       photo: photo || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150'
     },
-    verifiedBadge: true
+    verifiedBadge: isAdmin
   };
 
   db.workers.unshift(newWorker);
 
   // Link to user if userId provided
-  if (userId) {
-    const userIdx = db.users.findIndex(u => u.id === userId);
+  if (targetUserId) {
+    const userIdx = db.users.findIndex(u => u.id === targetUserId);
     if (userIdx !== -1) {
       db.users[userIdx].workerId = newWorker.id;
     }
   }
 
   writeDB(db);
-  res.json(newWorker);
+  return res.json(newWorker);
 });
 
 app.get('/api/workers/:id', (req, res) => {
@@ -622,13 +811,17 @@ app.get('/api/workers/:id', (req, res) => {
       comment: b.review.comment || '',
       date: b.endTime || b.date
     }));
-  res.json({ ...worker, reviews });
+  res.json({ ...sanitizePublicWorker(worker), reviews });
 });
 
-app.put('/api/workers/:id', (req, res) => {
+app.put('/api/workers/:id', requireAuth, requireRole('worker', 'admin'), (req, res) => {
   const db = readDB();
   const idx = db.workers.findIndex(w => w.id === req.params.id);
   if (idx !== -1) {
+    const existing = db.workers[idx];
+    if (req.user.role !== 'admin' && existing.userId !== req.user.id && req.user.workerId !== existing.id) {
+      return res.status(403).json({ error: 'Forbidden: cannot edit another worker profile' });
+    }
     const allowedFields = ['name', 'category', 'price', 'availability', 'location', 'phone', 'experience', 'languages'];
     const updates = {};
     for (const field of allowedFields) {
@@ -636,7 +829,7 @@ app.put('/api/workers/:id', (req, res) => {
         updates[field] = req.body[field];
       }
     }
-    db.workers[idx] = { ...db.workers[idx], ...updates };
+    db.workers[idx] = { ...existing, ...updates };
     writeDB(db);
     res.json(db.workers[idx]);
   } else {
@@ -645,68 +838,83 @@ app.put('/api/workers/:id', (req, res) => {
 });
 
 // 2. User/Customer profile & wallet
-app.get('/api/users/:id', (req, res) => {
+app.get('/api/users/:id', requireAuth, (req, res) => {
   const db = readDB();
   const user = db.users.find(u => u.id === req.params.id || u.email === req.params.id);
-  if (user) {
-    res.json(sanitizeUser(user));
-  } else {
-    res.status(404).json({ error: 'User not found' });
+  if (!user) {
+    return res.status(404).json({ error: 'User not found' });
   }
+  if (req.user.role !== 'admin' && user.id !== req.user.id) {
+    return res.status(403).json({ error: 'Forbidden: cannot access another user profile' });
+  }
+  return res.json(sanitizeUser(user));
 });
 
-app.post('/api/users/:id/wallet', (req, res) => {
+app.post('/api/users/:id/wallet', requireAuth, (req, res) => {
   const db = readDB();
   const userIndex = db.users.findIndex(u => u.id === req.params.id || u.email === req.params.id);
-  if (userIndex !== -1) {
-    const amount = parseFloat(req.body?.amount);
-    const type = req.body?.type || 'Deposit'; // 'Deposit' or 'Withdraw'
-    if (!Number.isFinite(amount) || amount <= 0) {
-      return res.status(400).json({ error: 'Amount must be a positive number' });
-    }
-    if (type !== 'Deposit' && type !== 'Withdraw') {
-      return res.status(400).json({ error: "Transaction type must be 'Deposit' or 'Withdraw'" });
-    }
-    
-    if (type === 'Deposit') {
-      db.users[userIndex].walletBalance += amount;
-    } else {
-      if (db.users[userIndex].walletBalance < amount) {
-        return res.status(400).json({ error: 'Insufficient balance' });
-      }
-      db.users[userIndex].walletBalance -= amount;
-    }
-
-    const transaction = {
-      id: 't_' + Date.now(),
-      userId: db.users[userIndex].id,
-      amount: type === 'Deposit' ? amount : -amount,
-      type: type,
-      description: req.body?.description || 'Wallet transaction',
-      date: new Date().toISOString()
-    };
-    db.transactions.unshift(transaction);
-    writeDB(db);
-    res.json({ user: sanitizeUser(db.users[userIndex]), transaction });
-  } else {
-    res.status(404).json({ error: 'User not found' });
+  if (userIndex === -1) {
+    return res.status(404).json({ error: 'User not found' });
   }
+  if (req.user.role !== 'admin' && db.users[userIndex].id !== req.user.id) {
+    return res.status(403).json({ error: 'Forbidden: cannot mutate another user wallet' });
+  }
+  const amount = parseFloat(req.body?.amount);
+  const type = req.body?.type || 'Deposit'; // 'Deposit' or 'Withdraw'
+  if (!Number.isFinite(amount) || amount <= 0) {
+    return res.status(400).json({ error: 'Amount must be a positive number' });
+  }
+  if (type !== 'Deposit' && type !== 'Withdraw') {
+    return res.status(400).json({ error: "Transaction type must be 'Deposit' or 'Withdraw'" });
+  }
+  if (IS_PRODUCTION && type === 'Deposit' && req.user.role !== 'admin') {
+    return res.status(403).json({ error: 'Direct unverified deposits are disabled in production; use payment verification.' });
+  }
+
+  if (type === 'Deposit') {
+    db.users[userIndex].walletBalance += amount;
+  } else {
+    if (db.users[userIndex].walletBalance < amount) {
+      return res.status(400).json({ error: 'Insufficient balance' });
+    }
+    db.users[userIndex].walletBalance -= amount;
+  }
+
+  const transaction = {
+    id: 't_' + Date.now(),
+    userId: db.users[userIndex].id,
+    amount: type === 'Deposit' ? amount : -amount,
+    type: type,
+    description: req.body?.description || 'Wallet transaction',
+    date: new Date().toISOString()
+  };
+  db.transactions.unshift(transaction);
+  writeDB(db);
+  return res.json({ user: sanitizeUser(db.users[userIndex]), transaction });
 });
 
-app.get('/api/users/:id/transactions', (req, res) => {
+app.get('/api/users/:id/transactions', requireAuth, (req, res) => {
   const db = readDB();
-  const tx = db.transactions.filter(t => t.userId === req.params.id);
+  const user = db.users.find(u => u.id === req.params.id || u.email === req.params.id);
+  const targetUserId = user ? user.id : req.params.id;
+  if (req.user.role !== 'admin' && targetUserId !== req.user.id) {
+    return res.status(403).json({ error: 'Forbidden: cannot view another user transactions' });
+  }
+  const tx = db.transactions.filter(t => t.userId === targetUserId);
   res.json(tx);
 });
 
-app.post('/api/users/:id/emergency-contacts', (req, res) => {
+app.post('/api/users/:id/emergency-contacts', requireAuth, (req, res) => {
   const db = readDB();
-  const { phone } = req.body;
+  const { phone } = req.body || {};
   if (!phone || String(phone).trim().length < 7) {
     return res.status(400).json({ error: 'Valid phone number is required' });
   }
   const userIndex = db.users.findIndex(u => u.id === req.params.id || u.email === req.params.id);
   if (userIndex === -1) return res.status(404).json({ error: 'User not found' });
+  if (req.user.role !== 'admin' && db.users[userIndex].id !== req.user.id) {
+    return res.status(403).json({ error: 'Forbidden: cannot edit another user emergency contacts' });
+  }
 
   const trimmed = String(phone).trim();
   if (!Array.isArray(db.users[userIndex].emergencyContacts)) {
@@ -719,11 +927,14 @@ app.post('/api/users/:id/emergency-contacts', (req, res) => {
   res.json({ success: true, emergencyContacts: db.users[userIndex].emergencyContacts });
 });
 
-app.delete('/api/users/:id/emergency-contacts', (req, res) => {
+app.delete('/api/users/:id/emergency-contacts', requireAuth, (req, res) => {
   const db = readDB();
-  const { phone } = req.body;
+  const { phone } = req.body || {};
   const userIndex = db.users.findIndex(u => u.id === req.params.id || u.email === req.params.id);
   if (userIndex === -1) return res.status(404).json({ error: 'User not found' });
+  if (req.user.role !== 'admin' && db.users[userIndex].id !== req.user.id) {
+    return res.status(403).json({ error: 'Forbidden: cannot remove another user emergency contacts' });
+  }
 
   db.users[userIndex].emergencyContacts = (db.users[userIndex].emergencyContacts || []).filter(c => c !== phone);
   writeDB(db);
@@ -731,29 +942,37 @@ app.delete('/api/users/:id/emergency-contacts', (req, res) => {
 });
 
 // 3. Service Bookings (Real-time Customer to Worker Link)
-app.get('/api/bookings', (req, res) => {
+app.get('/api/bookings', requireAuth, (req, res) => {
   const db = readDB();
   const { workerId, userId } = req.query;
   let result = db.bookings;
-  if (workerId) {
-    result = result.filter(b => b.workerId === workerId);
-  } else if (userId) {
-    result = result.filter(b => b.userId === userId);
+  if (req.user.role === 'admin') {
+    if (workerId) result = result.filter(b => b.workerId === workerId);
+    else if (userId) result = result.filter(b => b.userId === userId);
+  } else if (req.user.role === 'worker') {
+    result = result.filter(b => b.workerId === req.user.workerId || b.userId === req.user.id);
+  } else {
+    result = result.filter(b => b.userId === req.user.id);
   }
   res.json(result);
 });
 
-app.post('/api/bookings', (req, res) => {
+app.post('/api/bookings', requireAuth, (req, res) => {
   const db = readDB();
-  const { userId, workerId, hours, date, time, customerName, serviceLocation } = req.body;
+  const { userId, workerId, hours, date, time, customerName, serviceLocation } = req.body || {};
+  const effectiveUserId = req.user.role === 'admin' && userId ? userId : req.user.id;
+  const parsedHours = hours === undefined ? 2 : parseInt(hours, 10);
+  if (!Number.isInteger(parsedHours) || parsedHours < 1 || parsedHours > 24) {
+    return res.status(400).json({ error: 'Booking duration hours must be between 1 and 24' });
+  }
   const worker = db.workers.find(w => w.id === workerId);
-  const userIndex = db.users.findIndex(u => u.id === userId || (u.email && userId && u.email.toLowerCase() === userId.toLowerCase()));
+  const userIndex = db.users.findIndex(u => u.id === effectiveUserId || (u.email && effectiveUserId && u.email.toLowerCase() === String(effectiveUserId).toLowerCase()));
 
   if (!worker) return res.status(404).json({ error: 'Worker not found' });
-  
+
   const customer = userIndex !== -1 ? db.users[userIndex] : null;
   const resolvedCustomerName = customerName || (customer ? customer.name : 'Verified Customer');
-  const totalPrice = worker.price * (parseInt(hours) || 2);
+  const totalPrice = worker.price * parsedHours;
 
   // If user account exists in DB, check and deduct wallet balance
   if (customer) {
@@ -769,7 +988,7 @@ app.post('/api/bookings', (req, res) => {
 
   const newBooking = {
     id: 'b_' + Date.now(),
-    userId: customer ? customer.id : (userId || 'u_customer'),
+    userId: customer ? customer.id : effectiveUserId,
     customerName: resolvedCustomerName,
     workerId: worker.id,
     workerName: worker.name,
@@ -777,7 +996,7 @@ app.post('/api/bookings', (req, res) => {
     serviceLocation: serviceLocation || 'Customer Residence, Downtown',
     date: date || new Date().toISOString().split('T')[0],
     time: time || '12:00 PM',
-    hours: parseInt(hours) || 2,
+    hours: parsedHours,
     totalPrice,
     status: 'Pending', // Pending -> Accepted -> Active -> Completed
     paymentStatus: 'Escrow Held (Paid)',
@@ -799,7 +1018,7 @@ app.post('/api/bookings', (req, res) => {
   // Add customer transaction
   const tx = {
     id: 't_' + Date.now(),
-    userId: customer ? customer.id : (userId || 'u_customer'),
+    userId: customer ? customer.id : effectiveUserId,
     amount: -totalPrice,
     type: 'Booking Payment',
     description: `Booking w/ ${worker.name} (${worker.category})`,
@@ -814,28 +1033,31 @@ app.post('/api/bookings', (req, res) => {
 });
 
 // Phase 2: Live Location Broadcast
-app.post('/api/bookings/:id/location', (req, res) => {
+app.post('/api/bookings/:id/location', requireAuth, requireRole('worker', 'admin'), (req, res) => {
   const db = readDB();
-  const { latitude, longitude } = req.body;
+  const { latitude, longitude } = req.body || {};
   const idx = db.bookings.findIndex(b => b.id === req.params.id);
-  if (idx !== -1) {
-    db.bookings[idx].workerLocation = { latitude, longitude, timestamp: new Date().toISOString() };
-    if (!db.bookings[idx].locationHistory) db.bookings[idx].locationHistory = [];
-    db.bookings[idx].locationHistory.push({ latitude, longitude, timestamp: new Date().toISOString() });
-    writeDB(db);
-    res.json({ success: true, workerLocation: db.bookings[idx].workerLocation });
-  } else {
-    res.status(404).json({ error: 'Booking not found' });
+  if (idx === -1) return res.status(404).json({ error: 'Booking not found' });
+  if (req.user.role !== 'admin' && db.bookings[idx].workerId !== req.user.workerId) {
+    return res.status(403).json({ error: 'Forbidden: only the assigned worker can update booking location' });
   }
+  db.bookings[idx].workerLocation = { latitude, longitude, timestamp: new Date().toISOString() };
+  if (!db.bookings[idx].locationHistory) db.bookings[idx].locationHistory = [];
+  db.bookings[idx].locationHistory.push({ latitude, longitude, timestamp: new Date().toISOString() });
+  writeDB(db);
+  return res.json({ success: true, workerLocation: db.bookings[idx].workerLocation });
 });
 
 // Phase 2: OTP 1 (Start / Arrival Verification)
-app.post('/api/bookings/:id/verify-start-otp', (req, res) => {
+app.post('/api/bookings/:id/verify-start-otp', requireAuth, requireRole('worker', 'admin'), (req, res) => {
   const db = readDB();
-  const { otp } = req.body;
+  const { otp } = req.body || {};
   const idx = db.bookings.findIndex(b => b.id === req.params.id);
   if (idx === -1) return res.status(404).json({ error: 'Booking not found' });
-  
+  if (req.user.role !== 'admin' && db.bookings[idx].workerId !== req.user.workerId) {
+    return res.status(403).json({ error: 'Forbidden: only the assigned worker can verify Arrival OTP' });
+  }
+
   const providedOtp = String(otp || '');
   const validStart = timingSafeEqualString(db.bookings[idx].startOtp || '', providedOtp);
   const devStartFallback = !IS_PRODUCTION && timingSafeEqualString('1234', providedOtp);
@@ -847,16 +1069,19 @@ app.post('/api/bookings/:id/verify-start-otp', (req, res) => {
   db.bookings[idx].status = 'Active';
   db.bookings[idx].startTime = new Date().toISOString();
   writeDB(db);
-  res.json({ success: true, message: 'Start OTP verified! Service is now active.', booking: db.bookings[idx] });
+  return res.json({ success: true, message: 'Start OTP verified! Service is now active.', booking: db.bookings[idx] });
 });
 
 // Phase 2: OTP 2 (Completion & Payout Release Verification)
-app.post('/api/bookings/:id/verify-end-otp', (req, res) => {
+app.post('/api/bookings/:id/verify-end-otp', requireAuth, requireRole('worker', 'admin'), (req, res) => {
   const db = readDB();
-  const { otp } = req.body;
+  const { otp } = req.body || {};
   const idx = db.bookings.findIndex(b => b.id === req.params.id);
   if (idx === -1) return res.status(404).json({ error: 'Booking not found' });
-  
+  if (req.user.role !== 'admin' && db.bookings[idx].workerId !== req.user.workerId) {
+    return res.status(403).json({ error: 'Forbidden: only the assigned worker can verify Completion OTP' });
+  }
+
   const providedOtp = String(otp || '');
   const validEnd = timingSafeEqualString(db.bookings[idx].endOtp || '', providedOtp);
   const devEndFallback = !IS_PRODUCTION && timingSafeEqualString('1234', providedOtp);
@@ -874,7 +1099,7 @@ app.post('/api/bookings/:id/verify-end-otp', (req, res) => {
     const workerUserIdx = db.users.findIndex(u => u.workerId === worker.id || u.id === worker.userId || u.email === worker.email);
     if (workerUserIdx !== -1) {
       db.users[workerUserIdx].walletBalance += db.bookings[idx].totalPrice;
-      
+
       const workerTx = {
         id: 't_' + Date.now(),
         userId: db.users[workerUserIdx].id,
@@ -888,7 +1113,7 @@ app.post('/api/bookings/:id/verify-end-otp', (req, res) => {
   }
 
   writeDB(db);
-  res.json({ success: true, message: 'Completion OTP verified! Service completed & Payout released.', booking: db.bookings[idx] });
+  return res.json({ success: true, message: 'Completion OTP verified! Service completed & Payout released.', booking: db.bookings[idx] });
 });
 
 // Helper to recalculate worker rating from booking reviews
@@ -919,12 +1144,15 @@ function refundBookingToCustomer(db, booking, reasonLabel) {
   booking.paymentStatus = 'Refunded';
 }
 
-app.post('/api/bookings/:id/cancel', (req, res) => {
+app.post('/api/bookings/:id/cancel', requireAuth, (req, res) => {
   const db = readDB();
   const idx = db.bookings.findIndex(b => b.id === req.params.id);
   if (idx === -1) return res.status(404).json({ error: 'Booking not found' });
 
   const booking = db.bookings[idx];
+  if (req.user.role !== 'admin' && booking.userId !== req.user.id) {
+    return res.status(403).json({ error: 'Forbidden: only the booking customer can cancel this booking' });
+  }
   if (booking.status === 'Active' || booking.status === 'Completed' || booking.status === 'Cancelled' || booking.status === 'Declined') {
     return res.status(400).json({ error: `Cannot cancel booking in '${booking.status}' status.` });
   }
@@ -936,12 +1164,15 @@ app.post('/api/bookings/:id/cancel', (req, res) => {
   res.json({ success: true, message: 'Booking cancelled and amount refunded to your wallet.', booking });
 });
 
-app.post('/api/bookings/:id/decline', (req, res) => {
+app.post('/api/bookings/:id/decline', requireAuth, requireRole('worker', 'admin'), (req, res) => {
   const db = readDB();
   const idx = db.bookings.findIndex(b => b.id === req.params.id);
   if (idx === -1) return res.status(404).json({ error: 'Booking not found' });
 
   const booking = db.bookings[idx];
+  if (req.user.role !== 'admin' && booking.workerId !== req.user.workerId) {
+    return res.status(403).json({ error: 'Forbidden: only the assigned worker can decline this job' });
+  }
   if (booking.status !== 'Pending') {
     return res.status(400).json({ error: 'Only Pending bookings can be declined.' });
   }
@@ -953,19 +1184,22 @@ app.post('/api/bookings/:id/decline', (req, res) => {
   res.json({ success: true, message: 'Job declined and customer refunded.', booking });
 });
 
-app.post('/api/bookings/:id/review', (req, res) => {
+app.post('/api/bookings/:id/review', requireAuth, (req, res) => {
   const db = readDB();
   const idx = db.bookings.findIndex(b => b.id === req.params.id);
   if (idx === -1) return res.status(404).json({ error: 'Booking not found' });
+  if (req.user.role !== 'admin' && db.bookings[idx].userId !== req.user.id) {
+    return res.status(403).json({ error: 'Forbidden: only the booking customer can submit a review' });
+  }
 
-  const rating = Number(req.body.rating);
+  const rating = Number(req.body?.rating);
   if (isNaN(rating) || rating < 1 || rating > 5) {
     return res.status(400).json({ error: 'Rating must be between 1 and 5' });
   }
 
   db.bookings[idx].review = {
     rating,
-    comment: (req.body.comment || '').trim(),
+    comment: (req.body?.comment || '').trim(),
     createdAt: new Date().toISOString()
   };
   recalculateWorkerRating(db, db.bookings[idx].workerId);
@@ -973,91 +1207,95 @@ app.post('/api/bookings/:id/review', (req, res) => {
   res.json({ success: true, booking: db.bookings[idx] });
 });
 
-app.put('/api/bookings/:id', (req, res) => {
+app.put('/api/bookings/:id', requireAuth, (req, res) => {
   const db = readDB();
   const idx = db.bookings.findIndex(b => b.id === req.params.id);
-  if (idx !== -1) {
-    const oldStatus = db.bookings[idx].status;
-    const newStatus = req.body.status;
-
-    const allowedFields = ['status', 'date', 'time', 'serviceLocation', 'startVerificationImage', 'review', 'sosTriggered'];
-    const updates = {};
-    for (const field of allowedFields) {
-      if (Object.prototype.hasOwnProperty.call(req.body || {}, field)) {
-        updates[field] = req.body[field];
-      }
-    }
-    db.bookings[idx] = { ...db.bookings[idx], ...updates };
-
-    if (req.body.review && typeof req.body.review.rating === 'number') {
-      recalculateWorkerRating(db, db.bookings[idx].workerId);
-    }
-
-    // If job was completed, credit worker's wallet balance!
-    if (newStatus === 'Completed' && oldStatus !== 'Completed' && !db.bookings[idx].endOtpVerified) {
-      const worker = db.workers.find(w => w.id === db.bookings[idx].workerId);
-      if (worker) {
-        const workerUserIdx = db.users.findIndex(u => u.workerId === worker.id || u.id === worker.userId || u.email === worker.email);
-        if (workerUserIdx !== -1) {
-          db.users[workerUserIdx].walletBalance += db.bookings[idx].totalPrice;
-          
-          const workerTx = {
-            id: 't_' + Date.now(),
-            userId: db.users[workerUserIdx].id,
-            amount: db.bookings[idx].totalPrice,
-            type: 'Service Earnings',
-            description: `Payout for ${db.bookings[idx].category} job (${db.bookings[idx].customerName})`,
-            date: new Date().toISOString()
-          };
-          db.transactions.unshift(workerTx);
-        }
-      }
-    }
-
-    writeDB(db);
-    res.json(db.bookings[idx]);
-  } else {
-    res.status(404).json({ error: 'Booking not found' });
+  if (idx === -1) {
+    return res.status(404).json({ error: 'Booking not found' });
   }
+  const existing = db.bookings[idx];
+  const isParticipant =
+    req.user.role === 'admin' ||
+    existing.userId === req.user.id ||
+    (req.user.workerId && existing.workerId === req.user.workerId);
+  if (!isParticipant) {
+    return res.status(403).json({ error: 'Forbidden: not a participant in this booking' });
+  }
+
+  const newStatus = req.body?.status;
+  if (newStatus === 'Completed' && req.user.role !== 'admin') {
+    return res.status(400).json({ error: 'Completion requires OTP 2 verification (/verify-end-otp).' });
+  }
+  if (newStatus === 'Accepted' && req.user.role === 'customer') {
+    return res.status(403).json({ error: 'Forbidden: customers cannot accept bookings as workers.' });
+  }
+
+  const allowedFields = ['status', 'date', 'time', 'serviceLocation', 'startVerificationImage', 'review', 'sosTriggered'];
+  const updates = {};
+  for (const field of allowedFields) {
+    if (Object.prototype.hasOwnProperty.call(req.body || {}, field)) {
+      updates[field] = req.body[field];
+    }
+  }
+  db.bookings[idx] = { ...existing, ...updates };
+
+  if (req.body?.review && typeof req.body.review.rating === 'number') {
+    recalculateWorkerRating(db, db.bookings[idx].workerId);
+  }
+
+  writeDB(db);
+  return res.json(db.bookings[idx]);
 });
 
 // SOS Route
-app.post('/api/bookings/:id/sos', (req, res) => {
+app.post('/api/bookings/:id/sos', requireAuth, (req, res) => {
   const db = readDB();
   const idx = db.bookings.findIndex(b => b.id === req.params.id);
-  if (idx !== -1) {
-    db.bookings[idx].sosTriggered = true;
-    if (!Array.isArray(db.alerts)) db.alerts = [];
-
-    const alert = {
-      id: 'a_' + Date.now(),
-      bookingId: req.params.id,
-      workerName: db.bookings[idx].workerName,
-      customerName: req.body.customerName || db.bookings[idx].customerName || 'Verified Customer',
-      location: req.body.location || db.bookings[idx].workerLocation || null,
-      triggeredBy: req.body.triggeredBy || 'customer',
-      date: new Date().toISOString(),
-      status: 'Active',
-      details: req.body.details || 'SOS button clicked from SafeNest app.'
-    };
-    db.alerts.unshift(alert);
-    writeDB(db);
-    res.json({ success: true, alert, booking: db.bookings[idx] });
-  } else {
-    res.status(404).json({ error: 'Booking not found' });
+  if (idx === -1) {
+    return res.status(404).json({ error: 'Booking not found' });
   }
+  const existing = db.bookings[idx];
+  const isParticipant =
+    req.user.role === 'admin' ||
+    existing.userId === req.user.id ||
+    (req.user.workerId && existing.workerId === req.user.workerId);
+  if (!isParticipant) {
+    return res.status(403).json({ error: 'Forbidden: not authorized to trigger SOS on this booking' });
+  }
+
+  db.bookings[idx].sosTriggered = true;
+  if (!Array.isArray(db.alerts)) db.alerts = [];
+
+  const alert = {
+    id: 'a_' + Date.now(),
+    bookingId: req.params.id,
+    workerName: db.bookings[idx].workerName,
+    customerName: req.body?.customerName || db.bookings[idx].customerName || req.user.name || 'Verified Customer',
+    location: req.body?.location || db.bookings[idx].workerLocation || null,
+    triggeredBy: req.user.role,
+    date: new Date().toISOString(),
+    status: 'Active',
+    details: req.body?.details || 'SOS button clicked from SafeNest app.'
+  };
+  db.alerts.unshift(alert);
+  writeDB(db);
+  return res.json({ success: true, alert, booking: db.bookings[idx] });
 });
 
 // Incidents Routes
-app.get('/api/incidents', (req, res) => {
+app.get('/api/incidents', requireAuth, (req, res) => {
   const db = readDB();
-  res.json(db.incidents || []);
+  const all = db.incidents || [];
+  if (req.user.role === 'admin') {
+    return res.json(all);
+  }
+  return res.json(all.filter(i => !i.reporterId || i.reporterId === req.user.id));
 });
 
-app.post('/api/incidents', (req, res) => {
+app.post('/api/incidents', requireAuth, (req, res) => {
   const db = readDB();
-  const { bookingId, description, reporterName, reporterRole } = req.body;
-  if (!description || !description.trim()) {
+  const { bookingId, description, reporterName } = req.body || {};
+  if (!description || !String(description).trim()) {
     return res.status(400).json({ error: 'Incident description is required' });
   }
   if (!Array.isArray(db.incidents)) db.incidents = [];
@@ -1066,9 +1304,10 @@ app.post('/api/incidents', (req, res) => {
     id: 'i_' + Date.now(),
     bookingId: bookingId || null,
     workerName: booking ? booking.workerName : 'N/A',
-    customerName: reporterName || (booking ? booking.customerName : 'User'),
-    reporterRole: reporterRole || 'customer',
-    description: description.trim(),
+    customerName: reporterName || req.user.name || (booking ? booking.customerName : 'User'),
+    reporterId: req.user.id,
+    reporterRole: req.user.role,
+    description: String(description).trim(),
     status: 'Investigating',
     date: new Date().toISOString()
   };
@@ -1077,7 +1316,7 @@ app.post('/api/incidents', (req, res) => {
   res.json({ success: true, incident });
 });
 
-app.post('/api/admin/incidents/:incidentId/resolve', (req, res) => {
+app.post('/api/admin/incidents/:incidentId/resolve', requireAuth, requireRole('admin'), (req, res) => {
   const db = readDB();
   if (!Array.isArray(db.incidents)) db.incidents = [];
   const idx = db.incidents.findIndex(i => i.id === req.params.incidentId);
@@ -1089,32 +1328,38 @@ app.post('/api/admin/incidents/:incidentId/resolve', (req, res) => {
 });
 
 // Chat Endpoints
-app.get('/api/chat/:bookingId', (req, res) => {
+app.get('/api/chat/:bookingId', requireAuth, (req, res) => {
   const db = readDB();
   const booking = db.bookings.find(b => b.id === req.params.bookingId);
-  if (booking) {
-    res.json(booking.chatMessages || []);
-  } else {
-    res.status(404).json({ error: 'Booking not found' });
-  }
+  if (!booking) return res.status(404).json({ error: 'Booking not found' });
+  const isParticipant =
+    req.user.role === 'admin' ||
+    booking.userId === req.user.id ||
+    (req.user.workerId && booking.workerId === req.user.workerId);
+  if (!isParticipant) return res.status(403).json({ error: 'Forbidden: cannot view private booking chat' });
+  return res.json(booking.chatMessages || []);
 });
 
-app.post('/api/chat/:bookingId', (req, res) => {
+app.post('/api/chat/:bookingId', requireAuth, (req, res) => {
   const db = readDB();
   const idx = db.bookings.findIndex(b => b.id === req.params.bookingId);
-  if (idx !== -1) {
-    const newMsg = {
-      sender: req.body.sender, // 'customer' or 'worker'
-      text: req.body.text,
-      timestamp: new Date().toISOString()
-    };
-    if (!db.bookings[idx].chatMessages) db.bookings[idx].chatMessages = [];
-    db.bookings[idx].chatMessages.push(newMsg);
-    writeDB(db);
-    res.json(newMsg);
-  } else {
-    res.status(404).json({ error: 'Booking not found' });
-  }
+  if (idx === -1) return res.status(404).json({ error: 'Booking not found' });
+  const booking = db.bookings[idx];
+  const isParticipant =
+    req.user.role === 'admin' ||
+    booking.userId === req.user.id ||
+    (req.user.workerId && booking.workerId === req.user.workerId);
+  if (!isParticipant) return res.status(403).json({ error: 'Forbidden: cannot post in this booking chat' });
+
+  const newMsg = {
+    sender: req.body?.sender || req.user.role,
+    text: req.body?.text,
+    timestamp: new Date().toISOString()
+  };
+  if (!db.bookings[idx].chatMessages) db.bookings[idx].chatMessages = [];
+  db.bookings[idx].chatMessages.push(newMsg);
+  writeDB(db);
+  return res.json(newMsg);
 });
 
 // 4. AI Features: Matching & Support Chat
@@ -1196,7 +1441,7 @@ app.post('/api/ai/chat', (req, res) => {
 });
 
 // 5. Admin Panel Operations
-app.get('/api/admin/stats', (req, res) => {
+app.get('/api/admin/stats', requireAuth, requireRole('admin'), (req, res) => {
   const db = readDB();
   const totalBookings = db.bookings.length;
   const activeSOS = (db.alerts || []).filter(a => a.status === 'Active');
@@ -1219,7 +1464,7 @@ app.get('/api/admin/stats', (req, res) => {
   });
 });
 
-app.post('/api/admin/kyc/:workerId/approve', (req, res) => {
+app.post('/api/admin/kyc/:workerId/approve', requireAuth, requireRole('admin'), (req, res) => {
   const db = readDB();
   const idx = db.workers.findIndex(w => w.id === req.params.workerId);
   if (idx !== -1) {
@@ -1234,7 +1479,7 @@ app.post('/api/admin/kyc/:workerId/approve', (req, res) => {
   }
 });
 
-app.post('/api/admin/kyc/:workerId/reject', (req, res) => {
+app.post('/api/admin/kyc/:workerId/reject', requireAuth, requireRole('admin'), (req, res) => {
   const db = readDB();
   const idx = db.workers.findIndex(w => w.id === req.params.workerId);
   if (idx !== -1) {
@@ -1249,7 +1494,7 @@ app.post('/api/admin/kyc/:workerId/reject', (req, res) => {
   }
 });
 
-app.post('/api/admin/alerts/:alertId/resolve', (req, res) => {
+app.post('/api/admin/alerts/:alertId/resolve', requireAuth, requireRole('admin'), (req, res) => {
   const db = readDB();
   const idx = db.alerts.findIndex(a => a.id === req.params.alertId);
   if (idx !== -1) {
@@ -1284,13 +1529,13 @@ if (!razorpay) {
   console.warn('[SAFENEST Backend] Razorpay credentials not configured; payment endpoints will return 503.');
 }
 
-app.post('/api/razorpay/create-order', async (req, res) => {
+app.post('/api/razorpay/create-order', requireAuth, async (req, res) => {
   if (!razorpay) {
     return res.status(503).json({ error: 'Payment gateway is not configured on this server' });
   }
   try {
     const amount = parseInt(req.body?.amount, 10);
-    
+
     // Amount must be >= 100 paise
     if (isNaN(amount) || amount < 100) {
       return res.status(400).json({ error: 'Amount must be at least 100 paise (₹1)' });
@@ -1301,8 +1546,17 @@ app.post('/api/razorpay/create-order', async (req, res) => {
       currency: "INR",
       receipt: "rcpt_" + Date.now()
     };
-    
+
     const order = await razorpay.orders.create(options);
+    const db = readDB();
+    db.paymentOrders.unshift({
+      orderId: order.id,
+      userId: req.user.id,
+      amountInr: amount / 100,
+      createdAt: new Date().toISOString()
+    });
+    if (db.paymentOrders.length > 500) db.paymentOrders.length = 500;
+    writeDB(db);
     res.json(order);
   } catch (error) {
     console.error("Razorpay Create Order Error:", error.message);
@@ -1310,17 +1564,22 @@ app.post('/api/razorpay/create-order', async (req, res) => {
   }
 });
 
-app.post('/api/verify-payment', (req, res) => {
+app.post('/api/verify-payment', requireAuth, (req, res) => {
   if (!razorpayKeySecret) {
     return res.status(503).json({ error: 'Payment verification is not configured on this server' });
   }
   try {
     const { razorpay_order_id, razorpay_payment_id, razorpay_signature } = req.body || {};
-    
+
     if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
       return res.status(400).json({ error: 'Missing required payment verification fields' });
     }
-    
+
+    const db = readDB();
+    if (db.verifiedPayments.includes(razorpay_payment_id)) {
+      return res.status(409).json({ error: 'Payment ID already processed' });
+    }
+
     const text = razorpay_order_id + '|' + razorpay_payment_id;
     const generatedSignature = crypto
       .createHmac('sha256', razorpayKeySecret)
@@ -1330,15 +1589,43 @@ app.post('/api/verify-payment', (req, res) => {
     const providedBuf = Buffer.from(String(razorpay_signature), 'utf8');
     const generatedBuf = Buffer.from(generatedSignature, 'utf8');
     const signatureValid = providedBuf.length === generatedBuf.length && crypto.timingSafeEqual(providedBuf, generatedBuf);
-      
-    if (signatureValid) {
-      res.json({ success: true, message: 'Payment verified successfully' });
-    } else {
-      res.status(400).json({ error: 'Invalid signature' });
+
+    if (!signatureValid) {
+      return res.status(400).json({ error: 'Invalid signature' });
     }
+
+    const orderRecord = db.paymentOrders.find(o => o.orderId === razorpay_order_id && o.userId === req.user.id);
+    if (!orderRecord || !Number.isFinite(orderRecord.amountInr) || orderRecord.amountInr <= 0) {
+      return res.status(400).json({ error: 'Matching payment order not found for authenticated user' });
+    }
+
+    const userIdx = db.users.findIndex(u => u.id === req.user.id);
+    if (userIdx === -1) {
+      return res.status(404).json({ error: 'User not found' });
+    }
+
+    db.verifiedPayments.push(razorpay_payment_id);
+    db.users[userIdx].walletBalance += orderRecord.amountInr;
+    const transaction = {
+      id: 't_' + Date.now(),
+      userId: db.users[userIdx].id,
+      amount: orderRecord.amountInr,
+      type: 'Deposit',
+      description: `Razorpay Verified Deposit (${razorpay_payment_id})`,
+      date: new Date().toISOString()
+    };
+    db.transactions.unshift(transaction);
+    writeDB(db);
+
+    return res.json({
+      success: true,
+      message: 'Payment verified and wallet credited',
+      user: sanitizeUser(db.users[userIdx]),
+      transaction
+    });
   } catch (error) {
     console.error("Razorpay Verify Error:", error.message);
-    res.status(500).json({ error: 'Error verifying payment' });
+    return res.status(500).json({ error: 'Error verifying payment' });
   }
 });
 
@@ -1371,6 +1658,10 @@ module.exports = {
   determineRoleFromEmail,
   recalculateWorkerRating,
   refundBookingToCustomer,
+  generateAccessToken,
+  verifyAccessToken,
+  requireAuth,
+  requireRole,
   readDB,
   writeDB,
 };

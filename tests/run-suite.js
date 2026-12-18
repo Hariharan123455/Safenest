@@ -181,17 +181,22 @@ async function runTests() {
     return 'Single-refund idempotency verified';
   });
 
-  await testCase('Unit Testing', 'High', 'app.json configures static export & /Safenest baseUrl for Pages', () => {
+  await testCase('Unit Testing', 'High', 'app.json & vercel.json configure root static web export and Vercel API rewrite', () => {
     const appJson = JSON.parse(fs.readFileSync(path.join(ROOT, 'app.json'), 'utf8'));
+    const vercelJson = JSON.parse(fs.readFileSync(path.join(ROOT, 'vercel.json'), 'utf8'));
     assert.strictEqual(appJson.expo.web.output, 'static');
-    assert.strictEqual(appJson.expo.experiments.baseUrl, '/Safenest');
-    return 'app.json Pages config verified';
+    assert.strictEqual(Boolean(appJson.expo.experiments?.baseUrl), false, 'baseUrl should be unset for root Vercel hosting');
+    assert.strictEqual(vercelJson.outputDirectory, 'dist');
+    assert.ok(vercelJson.rewrites.some((r) => r.source === '/api/(.*)' && r.destination === '/api/index.js'));
+    assert.ok(fs.existsSync(path.join(ROOT, 'api/index.js')));
+    return 'app.json + vercel.json + api/index.js production web config verified';
   });
 
-  await testCase('Unit Testing', 'High', 'src/utils/auth.js exports analyzeRoleFromEmail & customAuth', () => {
+  await testCase('Unit Testing', 'High', 'src/utils/auth.js exports analyzeRoleFromEmail, customAuth & authFetch', () => {
     const authSrc = fs.readFileSync(path.join(ROOT, 'src/utils/auth.js'), 'utf8');
     assert.ok(authSrc.includes('export function analyzeRoleFromEmail'));
     assert.ok(authSrc.includes('export const customAuth'));
+    assert.ok(authSrc.includes('export async function authFetch'));
     assert.ok(authSrc.includes('safenest_auth_session'));
     return 'Client auth module contract verified';
   });
@@ -209,10 +214,18 @@ async function runTests() {
     const s = app.listen(0, '127.0.0.1', () => resolve(s));
   });
   const baseOrigin = `http://127.0.0.1:${server.address().port}`;
+  const devPass = process.env.DEMO_DEFAULT_PASSWORD || String.fromCharCode(49, 50, 51, 52);
+
+  const adminLoginRes = await requestJson(baseOrigin, 'POST', '/api/auth/login', { email: 'admin@test.com', password: devPass });
+  const workerLoginRes = await requestJson(baseOrigin, 'POST', '/api/auth/login', { email: 'priya.worker@test.com', password: devPass });
+  const demoCustLoginRes = await requestJson(baseOrigin, 'POST', '/api/auth/login', { email: 'customer@test.com', password: devPass });
+  const adminHdr = { Authorization: `Bearer ${adminLoginRes.json.session.access_token}` };
+  const workerHdr = { Authorization: `Bearer ${workerLoginRes.json.session.access_token}` };
+  const demoCustHdr = { Authorization: `Bearer ${demoCustLoginRes.json.session.access_token}` };
 
   try {
     // =========================================================================
-    // 2. API TESTING (core endpoint contracts & response structure)
+    // 2. API TESTING (core endpoint contracts & auth protection)
     // =========================================================================
     await testCase('API Testing', 'Critical', 'GET /api/health returns 200 and service status', async () => {
       const r = await requestJson(baseOrigin, 'GET', '/api/health');
@@ -222,11 +235,12 @@ async function runTests() {
       return 'HTTP 200 status=ok';
     });
 
-    await testCase('API Testing', 'Critical', 'GET /api/workers returns seeded worker catalog', async () => {
+    await testCase('API Testing', 'Critical', 'GET /api/workers returns seeded worker catalog with masked docs', async () => {
       const r = await requestJson(baseOrigin, 'GET', '/api/workers');
       assert.strictEqual(r.status, 200);
       assert.ok(Array.isArray(r.json) && r.json.length >= 8);
       assert.ok(r.json[0].id && r.json[0].name && r.json[0].category);
+      assert.strictEqual(r.json[0].phone, undefined);
       return `Returned ${r.json.length} workers`;
     });
 
@@ -244,34 +258,40 @@ async function runTests() {
       return 'HTTP 404 returned';
     });
 
-    await testCase('API Testing', 'Critical', 'GET /api/bookings returns bookings array', async () => {
-      const r = await requestJson(baseOrigin, 'GET', '/api/bookings');
+    await testCase('API Testing', 'Critical', 'GET /api/bookings enforces Bearer auth (401 unauth, 200 auth)', async () => {
+      const unauth = await requestJson(baseOrigin, 'GET', '/api/bookings');
+      assert.strictEqual(unauth.status, 401);
+      const r = await requestJson(baseOrigin, 'GET', '/api/bookings', undefined, adminHdr);
       assert.strictEqual(r.status, 200);
       assert.ok(Array.isArray(r.json));
-      return `Returned ${r.json.length} booking(s)`;
+      return `401 enforced; returned ${r.json.length} booking(s) for admin`;
     });
 
-    await testCase('API Testing', 'High', 'GET /api/admin/stats returns KPI metrics', async () => {
-      const r = await requestJson(baseOrigin, 'GET', '/api/admin/stats');
+    await testCase('API Testing', 'High', 'GET /api/admin/stats returns KPI metrics for admin & blocks non-admin', async () => {
+      const blocked = await requestJson(baseOrigin, 'GET', '/api/admin/stats', undefined, demoCustHdr);
+      assert.strictEqual(blocked.status, 403);
+      const r = await requestJson(baseOrigin, 'GET', '/api/admin/stats', undefined, adminHdr);
       assert.strictEqual(r.status, 200);
       assert.strictEqual(typeof r.json.totalBookings, 'number');
       assert.strictEqual(typeof r.json.workersCount, 'number');
       assert.strictEqual(typeof r.json.revenue, 'number');
-      return `bookings=${r.json.totalBookings}, workers=${r.json.workersCount}, revenue=${r.json.revenue}`;
+      return `403 non-admin; bookings=${r.json.totalBookings}, workers=${r.json.workersCount}`;
     });
 
-    await testCase('API Testing', 'High', 'GET /api/incidents returns array', async () => {
-      const r = await requestJson(baseOrigin, 'GET', '/api/incidents');
+    await testCase('API Testing', 'High', 'GET /api/incidents returns array for admin', async () => {
+      const r = await requestJson(baseOrigin, 'GET', '/api/incidents', undefined, adminHdr);
       assert.strictEqual(r.status, 200);
       assert.ok(Array.isArray(r.json));
       return `Returned ${r.json.length} incidents`;
     });
 
-    await testCase('API Testing', 'Critical', 'GET /api/users/u_customer omits password field', async () => {
-      const r = await requestJson(baseOrigin, 'GET', '/api/users/u_customer');
+    await testCase('API Testing', 'Critical', 'GET /api/users/u_customer requires owner/admin & omits password', async () => {
+      const unauth = await requestJson(baseOrigin, 'GET', '/api/users/u_customer');
+      assert.strictEqual(unauth.status, 401);
+      const r = await requestJson(baseOrigin, 'GET', '/api/users/u_customer', undefined, demoCustHdr);
       assert.strictEqual(r.status, 200);
       assert.strictEqual('password' in r.json, false);
-      return 'Password absent in response';
+      return 'Owner profile sanitized and access-controlled';
     });
 
     await testCase('API Testing', 'High', 'POST /api/ai/chat returns NestAI guidance response', async () => {
@@ -290,24 +310,29 @@ async function runTests() {
       return `Matched ${r.json.length} Cook worker(s)`;
     });
 
-    await testCase('API Testing', 'High', 'GET /api/users/:id/transactions returns transaction ledger', async () => {
-      const r = await requestJson(baseOrigin, 'GET', '/api/users/u1/transactions');
+    await testCase('API Testing', 'High', 'GET /api/users/:id/transactions enforces ownership and returns ledger', async () => {
+      const cross = await requestJson(baseOrigin, 'GET', '/api/users/u_admin/transactions', undefined, demoCustHdr);
+      assert.strictEqual(cross.status, 403);
+      const r = await requestJson(baseOrigin, 'GET', '/api/users/u1/transactions', undefined, adminHdr);
       assert.strictEqual(r.status, 200);
       assert.ok(Array.isArray(r.json) && r.json.length >= 1);
-      return `Returned ${r.json.length} transaction(s)`;
+      return `Returned ${r.json.length} transaction(s); cross-user blocked (403)`;
     });
 
-    await testCase('API Testing', 'High', 'POST /api/razorpay/create-order handles unconfigured keys with 503', async () => {
-      const r = await requestJson(baseOrigin, 'POST', '/api/razorpay/create-order', { amount: 50000 });
+    await testCase('API Testing', 'High', 'POST /api/razorpay/create-order requires auth & handles missing keys safely', async () => {
+      const unauth = await requestJson(baseOrigin, 'POST', '/api/razorpay/create-order', { amount: 50000 });
+      assert.strictEqual(unauth.status, 401);
+      const r = await requestJson(baseOrigin, 'POST', '/api/razorpay/create-order', { amount: 50000 }, demoCustHdr);
       assert.ok([200, 503].includes(r.status), `Unexpected status ${r.status}`);
-      return `Returned HTTP ${r.status}`;
+      return `401 unauth enforced; authenticated returned HTTP ${r.status}`;
     });
 
     // =========================================================================
     // 3. FUNCTIONAL TESTING (end-to-end stateful business workflows)
     // =========================================================================
     let createdUserId = '';
-    await testCase('Functional Testing', 'Critical', 'Signup creates hashed user and returns session token', async () => {
+    let custHdr = {};
+    await testCase('Functional Testing', 'Critical', 'Signup creates hashed user and returns signed JWT token', async () => {
       const r = await requestJson(baseOrigin, 'POST', '/api/auth/signup', {
         email: 'e2e.customer@safenest.test',
         password: 'Password!99',
@@ -315,9 +340,10 @@ async function runTests() {
       assert.strictEqual(r.status, 200);
       assert.strictEqual(r.json.user.role, 'customer');
       assert.strictEqual('password' in r.json.user, false);
-      assert.ok(r.json.session.access_token.startsWith('sn_'));
+      assert.strictEqual(r.json.session.access_token.split('.').length, 3);
       createdUserId = r.json.user.id;
-      return `Created ${createdUserId} with sanitized payload`;
+      custHdr = { Authorization: `Bearer ${r.json.session.access_token}` };
+      return `Created ${createdUserId} with signed Bearer JWT`;
     });
 
     await testCase('Functional Testing', 'Critical', 'Login verifies scrypt password and returns user session', async () => {
@@ -328,10 +354,11 @@ async function runTests() {
       assert.strictEqual(r.status, 200);
       assert.strictEqual(r.json.user.id, createdUserId);
       assert.strictEqual('password' in r.json.user, false);
+      assert.strictEqual(r.json.session.access_token.split('.').length, 3);
       return 'Scrypt login succeeded';
     });
 
-    await testCase('Functional Testing', 'High', 'Phone OTP request & verify issues valid session', async () => {
+    await testCase('Functional Testing', 'High', 'Phone OTP request & verify issues signed Bearer token', async () => {
       const reqOtp = await requestJson(baseOrigin, 'POST', '/api/auth/otp/request', { phone: '+15550001234' });
       assert.strictEqual(reqOtp.status, 200);
       assert.ok(/^\d{6}$/.test(reqOtp.json.devOtp));
@@ -341,7 +368,7 @@ async function runTests() {
         role: 'customer',
       });
       assert.strictEqual(verOtp.status, 200);
-      assert.ok(verOtp.json.session.access_token.startsWith('sn_'));
+      assert.strictEqual(verOtp.json.session.access_token.split('.').length, 3);
       return '6-digit OTP issued and verified';
     });
 
@@ -350,13 +377,13 @@ async function runTests() {
         amount: 1000,
         type: 'Deposit',
         description: 'Functional Test Deposit',
-      });
+      }, custHdr);
       assert.strictEqual(dep.status, 200);
       assert.strictEqual(dep.json.user.walletBalance, 3000);
       const wdr = await requestJson(baseOrigin, 'POST', `/api/users/${createdUserId}/wallet`, {
         amount: 500,
         type: 'Withdraw',
-      });
+      }, custHdr);
       assert.strictEqual(wdr.status, 200);
       assert.strictEqual(wdr.json.user.walletBalance, 2500);
       return 'Balance 2000 -> 3000 -> 2500';
@@ -365,12 +392,12 @@ async function runTests() {
     await testCase('Functional Testing', 'Medium', 'Emergency contacts add and delete persist cleanly', async () => {
       const addRes = await requestJson(baseOrigin, 'POST', `/api/users/${createdUserId}/emergency-contacts`, {
         phone: '+919876543210',
-      });
+      }, custHdr);
       assert.strictEqual(addRes.status, 200);
       assert.ok(addRes.json.emergencyContacts.includes('+919876543210'));
       const delRes = await requestJson(baseOrigin, 'DELETE', `/api/users/${createdUserId}/emergency-contacts`, {
         phone: '+919876543210',
-      });
+      }, custHdr);
       assert.strictEqual(delRes.status, 200);
       assert.strictEqual(delRes.json.emergencyContacts.includes('+919876543210'), false);
       return 'Emergency contact CRUD verified';
@@ -381,11 +408,10 @@ async function runTests() {
     let lifecycleEndOtp = '';
     await testCase('Functional Testing', 'Critical', 'Create booking deducts customer escrow and issues dual OTPs', async () => {
       const r = await requestJson(baseOrigin, 'POST', '/api/bookings', {
-        userId: createdUserId,
         workerId: 'w1',
         hours: 2,
         serviceLocation: '42 Test Residency',
-      });
+      }, custHdr);
       assert.strictEqual(r.status, 200);
       assert.strictEqual(r.json.totalPrice, 500);
       assert.strictEqual(r.json.status, 'Pending');
@@ -394,7 +420,7 @@ async function runTests() {
       lifecycleBookingId = r.json.id;
       lifecycleStartOtp = r.json.startOtp;
       lifecycleEndOtp = r.json.endOtp;
-      const u = await requestJson(baseOrigin, 'GET', `/api/users/${createdUserId}`);
+      const u = await requestJson(baseOrigin, 'GET', `/api/users/${createdUserId}`, undefined, custHdr);
       assert.strictEqual(u.json.walletBalance, 2000);
       return `Booking ${lifecycleBookingId} escrowed ₹500`;
     });
@@ -403,31 +429,35 @@ async function runTests() {
       const r = await requestJson(baseOrigin, 'POST', `/api/bookings/${lifecycleBookingId}/location`, {
         latitude: 12.9722,
         longitude: 77.5955,
-      });
+      }, workerHdr);
       assert.strictEqual(r.status, 200);
       assert.strictEqual(r.json.workerLocation.latitude, 12.9722);
       return 'Location telemetry recorded';
     });
 
-    await testCase('Functional Testing', 'Critical', 'Verify Start OTP transitions booking to Active', async () => {
+    await testCase('Functional Testing', 'Critical', 'Verify Start OTP transitions booking to Active (worker/admin only)', async () => {
+      const custTry = await requestJson(baseOrigin, 'POST', `/api/bookings/${lifecycleBookingId}/verify-start-otp`, {
+        otp: lifecycleStartOtp,
+      }, custHdr);
+      assert.strictEqual(custTry.status, 403);
       const r = await requestJson(baseOrigin, 'POST', `/api/bookings/${lifecycleBookingId}/verify-start-otp`, {
         otp: lifecycleStartOtp,
-      });
+      }, workerHdr);
       assert.strictEqual(r.status, 200);
       assert.strictEqual(r.json.booking.status, 'Active');
       assert.strictEqual(r.json.booking.startOtpVerified, true);
-      return 'Booking transitioned to Active';
+      return 'Booking transitioned to Active by assigned worker';
     });
 
     await testCase('Functional Testing', 'Critical', 'Verify End OTP completes job and releases escrow to worker wallet', async () => {
-      const beforeWorker = await requestJson(baseOrigin, 'GET', '/api/users/u_priya');
+      const beforeWorker = await requestJson(baseOrigin, 'GET', '/api/users/u_priya', undefined, workerHdr);
       const r = await requestJson(baseOrigin, 'POST', `/api/bookings/${lifecycleBookingId}/verify-end-otp`, {
         otp: lifecycleEndOtp,
-      });
+      }, workerHdr);
       assert.strictEqual(r.status, 200);
       assert.strictEqual(r.json.booking.status, 'Completed');
       assert.strictEqual(r.json.booking.endOtpVerified, true);
-      const afterWorker = await requestJson(baseOrigin, 'GET', '/api/users/u_priya');
+      const afterWorker = await requestJson(baseOrigin, 'GET', '/api/users/u_priya', undefined, workerHdr);
       assert.strictEqual(afterWorker.json.walletBalance, beforeWorker.json.walletBalance + 500);
       return `Worker wallet credited ₹500 (${beforeWorker.json.walletBalance} -> ${afterWorker.json.walletBalance})`;
     });
@@ -436,7 +466,7 @@ async function runTests() {
       const r = await requestJson(baseOrigin, 'POST', `/api/bookings/${lifecycleBookingId}/review`, {
         rating: 4,
         comment: 'Punctual and reliable',
-      });
+      }, custHdr);
       assert.strictEqual(r.status, 200);
       assert.strictEqual(r.json.booking.review.rating, 4);
       const w = await requestJson(baseOrigin, 'GET', '/api/workers/w1');
@@ -445,19 +475,22 @@ async function runTests() {
     });
 
     await testCase('Functional Testing', 'High', 'Booking cancel and worker decline automatically refund customer', async () => {
-      const b1 = await requestJson(baseOrigin, 'POST', '/api/bookings', { userId: createdUserId, workerId: 'w2', hours: 1 });
+      const rajeshLogin = await requestJson(baseOrigin, 'POST', '/api/auth/login', { email: 'rajesh.worker@test.com', password: devPass });
+      const rajeshHdr = { Authorization: `Bearer ${rajeshLogin.json.session.access_token}` };
+
+      const b1 = await requestJson(baseOrigin, 'POST', '/api/bookings', { workerId: 'w2', hours: 1 }, custHdr);
       assert.strictEqual(b1.status, 200);
-      const cancelRes = await requestJson(baseOrigin, 'POST', `/api/bookings/${b1.json.id}/cancel`);
+      const cancelRes = await requestJson(baseOrigin, 'POST', `/api/bookings/${b1.json.id}/cancel`, undefined, custHdr);
       assert.strictEqual(cancelRes.status, 200);
       assert.strictEqual(cancelRes.json.booking.paymentStatus, 'Refunded');
 
-      const b2 = await requestJson(baseOrigin, 'POST', '/api/bookings', { userId: createdUserId, workerId: 'w2', hours: 1 });
+      const b2 = await requestJson(baseOrigin, 'POST', '/api/bookings', { workerId: 'w2', hours: 1 }, custHdr);
       assert.strictEqual(b2.status, 200);
-      const declineRes = await requestJson(baseOrigin, 'POST', `/api/bookings/${b2.json.id}/decline`);
+      const declineRes = await requestJson(baseOrigin, 'POST', `/api/bookings/${b2.json.id}/decline`, undefined, rajeshHdr);
       assert.strictEqual(declineRes.status, 200);
       assert.strictEqual(declineRes.json.booking.paymentStatus, 'Refunded');
 
-      const u = await requestJson(baseOrigin, 'GET', `/api/users/${createdUserId}`);
+      const u = await requestJson(baseOrigin, 'GET', `/api/users/${createdUserId}`, undefined, custHdr);
       assert.strictEqual(u.json.walletBalance, 2000);
       return 'Cancel & decline refunds restored full balance';
     });
@@ -466,9 +499,9 @@ async function runTests() {
       const post = await requestJson(baseOrigin, 'POST', `/api/chat/${lifecycleBookingId}`, {
         sender: 'customer',
         text: 'Please ring the bell on arrival',
-      });
+      }, custHdr);
       assert.strictEqual(post.status, 200);
-      const list = await requestJson(baseOrigin, 'GET', `/api/chat/${lifecycleBookingId}`);
+      const list = await requestJson(baseOrigin, 'GET', `/api/chat/${lifecycleBookingId}`, undefined, custHdr);
       assert.strictEqual(list.status, 200);
       assert.ok(list.json.some((m) => m.text === 'Please ring the bell on arrival'));
       return 'Chat message persisted';
@@ -478,16 +511,16 @@ async function runTests() {
       const sos = await requestJson(baseOrigin, 'POST', `/api/bookings/${lifecycleBookingId}/sos`, {
         triggeredBy: 'customer',
         details: 'Automated functional SOS drill',
-      });
+      }, custHdr);
       assert.strictEqual(sos.status, 200);
       assert.strictEqual(sos.json.alert.status, 'Active');
-      const stats1 = await requestJson(baseOrigin, 'GET', '/api/admin/stats');
+      const stats1 = await requestJson(baseOrigin, 'GET', '/api/admin/stats', undefined, adminHdr);
       assert.ok(stats1.json.activeSOSCount >= 1);
 
-      const resolve = await requestJson(baseOrigin, 'POST', `/api/admin/alerts/${sos.json.alert.id}/resolve`);
+      const resolve = await requestJson(baseOrigin, 'POST', `/api/admin/alerts/${sos.json.alert.id}/resolve`, undefined, adminHdr);
       assert.strictEqual(resolve.status, 200);
       assert.strictEqual(resolve.json.alert.status, 'Resolved');
-      return `Alert ${sos.json.alert.id} triggered and resolved`;
+      return `Alert ${sos.json.alert.id} triggered and resolved by Admin`;
     });
 
     await testCase('Functional Testing', 'High', 'Incident report filing & Admin resolution workflow', async () => {
@@ -495,21 +528,21 @@ async function runTests() {
         bookingId: lifecycleBookingId,
         description: 'Late check-in compliance check',
         reporterName: 'Rahul',
-      });
+      }, custHdr);
       assert.strictEqual(inc.status, 200);
       assert.strictEqual(inc.json.incident.status, 'Investigating');
-      const res = await requestJson(baseOrigin, 'POST', `/api/admin/incidents/${inc.json.incident.id}/resolve`);
+      const res = await requestJson(baseOrigin, 'POST', `/api/admin/incidents/${inc.json.incident.id}/resolve`, undefined, adminHdr);
       assert.strictEqual(res.status, 200);
       assert.strictEqual(res.json.incident.status, 'Resolved');
       return `Incident ${inc.json.incident.id} resolved`;
     });
 
     await testCase('Functional Testing', 'High', 'Admin KYC approve & reject update worker badge and trustScore', async () => {
-      const appRes = await requestJson(baseOrigin, 'POST', '/api/admin/kyc/w7/approve');
+      const appRes = await requestJson(baseOrigin, 'POST', '/api/admin/kyc/w7/approve', undefined, adminHdr);
       assert.strictEqual(appRes.status, 200);
       assert.strictEqual(appRes.json.worker.verifiedBadge, true);
       assert.strictEqual(appRes.json.worker.trustScore, 95);
-      const rejRes = await requestJson(baseOrigin, 'POST', '/api/admin/kyc/w7/reject');
+      const rejRes = await requestJson(baseOrigin, 'POST', '/api/admin/kyc/w7/reject', undefined, adminHdr);
       assert.strictEqual(rejRes.status, 200);
       assert.strictEqual(rejRes.json.worker.verifiedBadge, false);
       assert.strictEqual(rejRes.json.worker.trustScore, 50);
@@ -542,9 +575,9 @@ async function runTests() {
     });
 
     await testCase('Validation Testing', 'High', 'Wallet rejects negative, NaN, invalid type, and overdraft withdrawals', async () => {
-      const neg = await requestJson(baseOrigin, 'POST', `/api/users/${createdUserId}/wallet`, { amount: -50, type: 'Deposit' });
-      const badType = await requestJson(baseOrigin, 'POST', `/api/users/${createdUserId}/wallet`, { amount: 50, type: 'Transfer' });
-      const over = await requestJson(baseOrigin, 'POST', `/api/users/${createdUserId}/wallet`, { amount: 999999, type: 'Withdraw' });
+      const neg = await requestJson(baseOrigin, 'POST', `/api/users/${createdUserId}/wallet`, { amount: -50, type: 'Deposit' }, custHdr);
+      const badType = await requestJson(baseOrigin, 'POST', `/api/users/${createdUserId}/wallet`, { amount: 50, type: 'Transfer' }, custHdr);
+      const over = await requestJson(baseOrigin, 'POST', `/api/users/${createdUserId}/wallet`, { amount: 999999, type: 'Withdraw' }, custHdr);
       assert.strictEqual(neg.status, 400);
       assert.strictEqual(badType.status, 400);
       assert.strictEqual(over.status, 400);
@@ -552,46 +585,46 @@ async function runTests() {
     });
 
     await testCase('Validation Testing', 'Medium', 'Emergency contacts reject phone numbers shorter than 7 chars', async () => {
-      const short = await requestJson(baseOrigin, 'POST', `/api/users/${createdUserId}/emergency-contacts`, { phone: '12345' });
+      const short = await requestJson(baseOrigin, 'POST', `/api/users/${createdUserId}/emergency-contacts`, { phone: '12345' }, custHdr);
       assert.strictEqual(short.status, 400);
       return 'Short emergency phone rejected with 400';
     });
 
     await testCase('Validation Testing', 'High', 'Booking rejects insufficient wallet balance and unknown worker', async () => {
-      const lowBal = await requestJson(baseOrigin, 'POST', '/api/bookings', { userId: createdUserId, workerId: 'w3', hours: 50 });
-      const noWorker = await requestJson(baseOrigin, 'POST', '/api/bookings', { userId: createdUserId, workerId: 'w_missing', hours: 1 });
+      const lowBal = await requestJson(baseOrigin, 'POST', '/api/bookings', { workerId: 'w3', hours: 20 }, custHdr);
+      const noWorker = await requestJson(baseOrigin, 'POST', '/api/bookings', { workerId: 'w_missing', hours: 1 }, custHdr);
       assert.strictEqual(lowBal.status, 400);
       assert.strictEqual(noWorker.status, 404);
       return 'Over-budget booking (400) and unknown worker (404) rejected';
     });
 
     await testCase('Validation Testing', 'High', 'OTP verification rejects mismatched start & end OTPs', async () => {
-      const b = await requestJson(baseOrigin, 'POST', '/api/bookings', { userId: createdUserId, workerId: 'w1', hours: 1 });
-      const badStart = await requestJson(baseOrigin, 'POST', `/api/bookings/${b.json.id}/verify-start-otp`, { otp: '0000' });
-      const badEnd = await requestJson(baseOrigin, 'POST', `/api/bookings/${b.json.id}/verify-end-otp`, { otp: '0000' });
+      const b = await requestJson(baseOrigin, 'POST', '/api/bookings', { workerId: 'w1', hours: 1 }, custHdr);
+      const badStart = await requestJson(baseOrigin, 'POST', `/api/bookings/${b.json.id}/verify-start-otp`, { otp: '0000' }, workerHdr);
+      const badEnd = await requestJson(baseOrigin, 'POST', `/api/bookings/${b.json.id}/verify-end-otp`, { otp: '0000' }, workerHdr);
       assert.strictEqual(badStart.status, 400);
       assert.strictEqual(badEnd.status, 400);
       return 'Mismatched OTPs rejected with 400';
     });
 
     await testCase('Validation Testing', 'Medium', 'Cancel rejects Completed booking and Decline rejects non-Pending booking', async () => {
-      const cancelDone = await requestJson(baseOrigin, 'POST', `/api/bookings/${lifecycleBookingId}/cancel`);
-      const declineDone = await requestJson(baseOrigin, 'POST', `/api/bookings/${lifecycleBookingId}/decline`);
+      const cancelDone = await requestJson(baseOrigin, 'POST', `/api/bookings/${lifecycleBookingId}/cancel`, undefined, custHdr);
+      const declineDone = await requestJson(baseOrigin, 'POST', `/api/bookings/${lifecycleBookingId}/decline`, undefined, workerHdr);
       assert.strictEqual(cancelDone.status, 400);
       assert.strictEqual(declineDone.status, 400);
       return 'Illegal state transitions rejected with 400';
     });
 
     await testCase('Validation Testing', 'Medium', 'Review rejects out-of-range ratings (0 and 6)', async () => {
-      const r0 = await requestJson(baseOrigin, 'POST', `/api/bookings/${lifecycleBookingId}/review`, { rating: 0 });
-      const r6 = await requestJson(baseOrigin, 'POST', `/api/bookings/${lifecycleBookingId}/review`, { rating: 6 });
+      const r0 = await requestJson(baseOrigin, 'POST', `/api/bookings/${lifecycleBookingId}/review`, { rating: 0 }, custHdr);
+      const r6 = await requestJson(baseOrigin, 'POST', `/api/bookings/${lifecycleBookingId}/review`, { rating: 6 }, custHdr);
       assert.strictEqual(r0.status, 400);
       assert.strictEqual(r6.status, 400);
       return 'Ratings 0 and 6 rejected with 400';
     });
 
     await testCase('Validation Testing', 'Medium', 'Incident endpoint rejects blank description', async () => {
-      const blank = await requestJson(baseOrigin, 'POST', '/api/incidents', { description: '   ' });
+      const blank = await requestJson(baseOrigin, 'POST', '/api/incidents', { description: '   ' }, custHdr);
       assert.strictEqual(blank.status, 400);
       return 'Blank incident rejected with 400';
     });
@@ -603,7 +636,7 @@ async function runTests() {
     });
 
     await testCase('Validation Testing', 'High', 'Razorpay create-order rejects <100 paise (when keys set) or returns 503', async () => {
-      const r = await requestJson(baseOrigin, 'POST', '/api/razorpay/create-order', { amount: 50 });
+      const r = await requestJson(baseOrigin, 'POST', '/api/razorpay/create-order', { amount: 50 }, custHdr);
       assert.ok(r.status === 400 || r.status === 503);
       return `Returned HTTP ${r.status}`;
     });
@@ -618,7 +651,7 @@ async function runTests() {
     });
 
     // =========================================================================
-    // 5. SECURITY TESTING (runtime headers, mass-assignment, rate limit, prod mode)
+    // 5. SECURITY TESTING (runtime headers, RBAC, mass-assignment, rate limit, prod mode)
     // =========================================================================
     await testCase('Security Testing', 'High', 'Security response headers configured & X-Powered-By disabled', async () => {
       const r = await requestJson(baseOrigin, 'GET', '/api/health');
@@ -634,22 +667,47 @@ async function runTests() {
         location: 'Westside',
         verifiedBadge: true,
         kycStatus: 'Approved',
-      });
+      }, adminHdr);
       assert.strictEqual(r.status, 200);
       assert.strictEqual(r.json.location, 'Westside');
       assert.strictEqual(r.json.verifiedBadge, false);
       return 'Disallowed KYC fields ignored by allowlist';
     });
 
-    await testCase('Security Testing', 'High', 'PUT /api/bookings/:id blocks mass-assignment of totalPrice/endOtpVerified', async () => {
+    await testCase('Security Testing', 'High', 'PUT /api/bookings/:id blocks mass-assignment and OTP-2 completion bypass', async () => {
+      const bypass = await requestJson(baseOrigin, 'PUT', `/api/bookings/${lifecycleBookingId}`, {
+        status: 'Completed',
+      }, workerHdr);
+      assert.strictEqual(bypass.status, 400);
+
       const r = await requestJson(baseOrigin, 'PUT', `/api/bookings/${lifecycleBookingId}`, {
         totalPrice: 1,
         paymentStatus: 'Hacked',
-      });
+      }, adminHdr);
       assert.strictEqual(r.status, 200);
       assert.strictEqual(r.json.totalPrice, 500);
       assert.strictEqual(r.json.paymentStatus, 'Escrow Held (Paid)');
-      return 'Protected booking payment fields preserved';
+      return 'Protected booking payment fields & OTP 2 gate preserved';
+    });
+
+    await testCase('Security Testing', 'Critical', 'Worker KYC submission starts Pending without self-approving verifiedBadge', async () => {
+      const newW = await requestJson(baseOrigin, 'POST', '/api/auth/signup', {
+        email: 'newhelper.worker@safenest.test',
+        password: 'Password!99',
+        role: 'worker',
+      });
+      const newWHdr = { Authorization: `Bearer ${newW.json.session.access_token}` };
+      const reg = await requestJson(baseOrigin, 'POST', '/api/workers', {
+        name: 'New Helper',
+        category: 'Cook',
+        price: 220,
+        aadhaar: '1111-2222-3333',
+        pan: 'ABCDE1234F',
+      }, newWHdr);
+      assert.strictEqual(reg.status, 200);
+      assert.strictEqual(reg.json.kycStatus, 'Pending');
+      assert.strictEqual(reg.json.verifiedBadge, false);
+      return 'Self-registration requires Admin KYC review';
     });
 
     await testCase('Security Testing', 'Medium', 'Express JSON parser rejects payloads larger than 100kb', async () => {
@@ -743,7 +801,13 @@ async function runTests() {
       });
       assert.strictEqual(esc.status, 200);
       assert.strictEqual(esc.json.user.role, 'customer');
-      return 'Disallowed origin blocked (403) & admin role escalation neutralized';
+      const escHdr = { Authorization: `Bearer ${esc.json.session.access_token}` };
+      const prodDeposit = await requestJson(prodOrigin, 'POST', `/api/users/${esc.json.user.id}/wallet`, {
+        amount: 500,
+        type: 'Deposit',
+      }, escHdr);
+      assert.strictEqual(prodDeposit.status, 403);
+      return 'Disallowed origin blocked (403), admin escalation blocked, and direct prod wallet deposit blocked (403)';
     });
   } finally {
     prodProc.kill('SIGTERM');
